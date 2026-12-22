@@ -82,12 +82,21 @@ chmod +x "$OUT/uci"
 # --- apk-tools ------------------------------------------------------------------
 APKREV="$(sed -n 's/^PKG_SOURCE_VERSION:=//p' openwrt/package/system/apk/Makefile)"
 if [ ! -d apk-tools ]; then
-	git init -q apk-tools
-	# from where OpenWrt itself takes it; the GitHub mirror can lag behind
-	APKURL="$(sed -n 's/^PKG_SOURCE_URL:\{0,1\}=//p' openwrt/package/system/apk/Makefile)"
-	git -C apk-tools fetch -q --depth 1 "$APKURL" "$APKREV" \
-		|| git -C apk-tools fetch -q --depth 1 https://github.com/alpinelinux/apk-tools.git "$APKREV"
-	git -C apk-tools checkout -q FETCH_HEAD
+	# The same places OpenWrt's build takes it from: its source mirror first
+	# (checked against the hash OpenWrt pins), then upstream, which now and
+	# then turns CI machines away, and last the GitHub mirror, which can lag.
+	mk() { sed -n "s/^$1:\{0,1\}=//p" openwrt/package/system/apk/Makefile; }
+	fetch_mirror() {
+		curl -fsSL --retry 3 -o apk.tar.zst "https://sources.openwrt.org/apk-$(mk PKG_VERSION).tar.zst" \
+			&& echo "$(mk PKG_MIRROR_HASH)  apk.tar.zst" | sha256sum -c - >&2 \
+			&& mkdir -p apk-src && tar --zstd -xf apk.tar.zst -C apk-src --strip-components=1 && mv apk-src apk-tools
+	}
+	fetch_git() {
+		rm -rf apk-tools; git init -q apk-tools
+		git -C apk-tools fetch -q --depth 1 "$1" "$APKREV" && git -C apk-tools checkout -q FETCH_HEAD
+	}
+	fetch_mirror || fetch_git "$(mk PKG_SOURCE_URL)" || { sleep 20; fetch_git "$(mk PKG_SOURCE_URL)"; } \
+		|| { sleep 60; fetch_git "$(mk PKG_SOURCE_URL)"; } || fetch_git https://github.com/alpinelinux/apk-tools.git
 fi
 log "building apk-tools ${APKREV:0:10}"
 ( cd apk-tools && meson setup b -Dlua=disabled -Ddocs=disabled -Dhelp=disabled -Dtests=disabled -Durl_backend=wget -Ddefault_library=static >/dev/null \
