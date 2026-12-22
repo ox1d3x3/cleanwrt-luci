@@ -5,8 +5,6 @@
 /.sdk-*/
 
 # Exported/saved router pages used for local debugging only
-preview/qa-v*-user-pages/
-preview/*_files/
 *.download
 
 # OS/editor noise

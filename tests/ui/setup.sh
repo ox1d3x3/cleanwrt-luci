@@ -4,7 +4,7 @@
 # tests/ui/setup.sh <luci-branch> [workdir]
 #
 # Fetches the LuCI sources the UI audit renders (base, network, system,
-# status, firewall, Bootstrap, IPv6/PPP protocols, uqr) for one release branch,
+# status, firewall, software, Bootstrap, IPv6/PPP protocols, uqr) for one release branch,
 # e.g. openwrt-25.12, and builds the ucode interpreter that renders LuCI's
 # page templates. Needs git, cmake, a C compiler and json-c headers.
 set -euo pipefail
@@ -17,7 +17,7 @@ if [ ! -d "$WORK/luci-$BRANCH/.git" ]; then
 	git clone -q --depth 1 --filter=blob:none --sparse -b "$BRANCH" https://github.com/openwrt/luci.git "$WORK/luci-$BRANCH"
 	git -C "$WORK/luci-$BRANCH" sparse-checkout set \
 		modules/luci-base modules/luci-mod-network modules/luci-mod-system modules/luci-mod-status \
-		applications/luci-app-firewall themes/luci-theme-bootstrap \
+		applications/luci-app-firewall applications/luci-app-package-manager themes/luci-theme-bootstrap \
 		protocols/luci-proto-ipv6 protocols/luci-proto-ppp libs/luci-lib-uqr
 fi
 echo "LuCI $BRANCH: $(git -C "$WORK/luci-$BRANCH" log -1 --format='%h %cd' --date=short)"

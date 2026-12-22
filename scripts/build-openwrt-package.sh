@@ -32,7 +32,6 @@ rsync -a --delete \
 	--exclude 'package-artifacts' \
 	--exclude 'build-logs' \
 	--exclude 'docs' \
-	--exclude 'preview' \
 	--exclude '*.zip' \
 	--exclude '*.tar.xz' \
 	--exclude '*.tar.zst' \

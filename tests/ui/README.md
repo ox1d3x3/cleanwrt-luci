@@ -23,6 +23,7 @@ npm install && npx playwright install chromium     # once, in this directory
 | `health.js` | Opens every page once more with each theme and reports what goes wrong only with CleanX: JavaScript errors, sideways scrolling (page or sidebar), oversized graphics, broken images, controls off the right edge and extra router requests while idle. |
 | `fixtures/uniwrt/` | UniWRT's menu plus stand-ins for its pages, switched on with `/__coexist?on=1` to check CleanX alongside UniWRT. |
 | `netmap.test.js` | Checks CleanX's Network Map: desktop and phone, light and dark, access-point mode (`/__scenario?name=ap` on the server), the device dialog, saving a name and icon, and the message under other themes. Also checks the login page, System → CleanX Theme, the colour-scheme switch and CleanX alongside another theme (UniWRT). `run.sh` runs it after the audit. |
+| `shell.test.js` | Checks the parts CleanX adds around LuCI: the folding sidebar and phone drawer, LuCI's header indicators (unsaved changes, auto refresh), the pinned Save bar, and tables that stack when they do not fit. |
 
 Failure screenshots are saved next to the JSON reports in `.work/out-*/`.
 Unknown ubus calls are listed at `http://localhost:<port>/__unknown` while

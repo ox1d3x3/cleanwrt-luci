@@ -4,7 +4,7 @@
 set -euo pipefail
 LUCI="$1"; CX="$2"; OUT="$3"
 rm -rf "$OUT"; mkdir -p "$OUT/www/luci-static" "$OUT/tpl/themes" "$OUT/menu.d"
-for m in modules/luci-base modules/luci-mod-network modules/luci-mod-system modules/luci-mod-status applications/luci-app-firewall themes/luci-theme-bootstrap protocols/luci-proto-ipv6 protocols/luci-proto-ppp libs/luci-lib-uqr; do
+for m in modules/luci-base modules/luci-mod-network modules/luci-mod-system modules/luci-mod-status applications/luci-app-firewall applications/luci-app-package-manager themes/luci-theme-bootstrap protocols/luci-proto-ipv6 protocols/luci-proto-ppp libs/luci-lib-uqr; do
   [ -d "$LUCI/$m/htdocs/luci-static" ] && cp -a "$LUCI/$m/htdocs/luci-static/." "$OUT/www/luci-static/"
   [ -d "$LUCI/$m/root/usr/share/luci/menu.d" ] && cp -a "$LUCI/$m/root/usr/share/luci/menu.d/." "$OUT/menu.d/"
 done

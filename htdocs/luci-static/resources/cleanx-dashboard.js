@@ -3,7 +3,11 @@
 'require rpc';
 'require poll';
 
+/* one sample per refresh: five minutes at LuCI's default of 5 s */
+const SAMPLES = 60;
+
 return baseclass.extend({
+	charts: {},
 	previousNet: null,
 	previousCpu: null,
 	wanDevice: null,
@@ -19,7 +23,8 @@ return baseclass.extend({
 		if (document.body.dataset.cleanxDashboard === '0') return;
 		if (!this.isOverviewPage()) return;
 		this.mount();
-		this.update();
+		/* a second reading soon after the first, so rates show right away */
+		this.update().then(() => setTimeout(() => this.update(), 1200));
 		this.describeRouter();
 		/* Same interval as LuCI's own Overview sections (System → System →
 		 * Language and Style → Refresh interval, 5 s by default), so the
@@ -53,36 +58,75 @@ return baseclass.extend({
 		const dashboard = E('section', { id: 'cleanx-dashboard', class: 'cleanx-dashboard' }, [
 			E('div', { class: 'cleanx-hero' }, [
 				E('div', {}, [
-					E('p', { class: 'cleanx-eyebrow' }, [ 'CleanX' ]),
-					E('h1', {}, [ 'Network Overview' ]),
-					E('p', { id: 'cleanx-router-line' }, [ 'Current router status.' ])
+					E('h1', {}, [ _('Overview') ]),
+					E('p', { id: 'cleanx-router-line' }, [ '\u00a0' ])
 				]),
-				E('div', { class: 'cleanx-pill', id: 'cleanx-wan-pill' }, [ E('span', { class: 'cleanx-live-dot' }), 'WAN: ', E('span', { id: 'cleanx-wan-device' }, [ 'detecting' ]) ])
+				E('div', { class: 'cleanx-hero-facts' }, [
+					E('div', { class: 'cleanx-pill' }, [ _('Uptime'), E('strong', { id: 'cleanx-system-uptime' }, [ '–' ]) ]),
+					E('div', { class: 'cleanx-pill', id: 'cleanx-wan-pill' }, [ E('span', { class: 'cleanx-live-dot' }), 'WAN', E('span', { id: 'cleanx-wan-device' }, [ '–' ]) ])
+				])
 			]),
-			E('div', { class: 'cleanx-stat-grid cleanx-stat-grid-live' }, [
-				this.card('Download', 'cleanx-down-rate', '0 B/s', 'Total RX: ', 'cleanx-total-rx', 'cleanx-down-meter', 'down'),
-				this.card('Upload', 'cleanx-up-rate', '0 B/s', 'Total TX: ', 'cleanx-total-tx', 'cleanx-up-meter', 'up'),
-				this.card('CPU', 'cleanx-cpu-usage', '0%', 'System load: ', 'cleanx-cpu-load', 'cleanx-cpu-meter', 'cpu'),
-				this.card('RAM', 'cleanx-ram-usage', '0%', 'Used memory: ', 'cleanx-ram-used', 'cleanx-ram-meter', 'ram')
-			]),
-			E('div', { class: 'cleanx-dashboard-meta' }, [
-				E('span', {}, [ 'System Uptime: ', E('strong', { id: 'cleanx-system-uptime' }, [ 'Loading' ]) ]),
-				E('span', {}, [ 'Total Traffic: ', E('strong', { id: 'cleanx-total-data' }, [ '0 B' ]) ]),
-				E('span', {}, [ 'RAM Total: ', E('strong', { id: 'cleanx-ram-total' }, [ '0 B' ]) ])
+			E('div', { class: 'cleanx-stat-grid' }, [
+				this.card('down', _('Download'), 'cleanx-down-rate', 'cleanx-total-rx', this.spark('down')),
+				this.card('up', _('Upload'), 'cleanx-up-rate', 'cleanx-total-tx', this.spark('up')),
+				this.card('cpu', _('CPU'), 'cleanx-cpu-usage', 'cleanx-cpu-load', this.bar('cleanx-cpu-meter')),
+				this.card('ram', _('Memory'), 'cleanx-ram-usage', 'cleanx-ram-used', this.bar('cleanx-ram-meter'))
 			])
 		]);
 
-		const main = document.getElementById('maincontent') || document.querySelector('main') || document.body;
-		main.prepend(dashboard);
+		(document.getElementById('maincontent') || document.body).prepend(dashboard);
+		this.restoreHistory();
 	},
 
-	card(label, strongId, strongText, smallPrefix, smallId, meterId, iconType) {
-		return E('article', { class: 'cleanx-stat-card' }, [
-			E('div', { class: 'cleanx-stat-top' }, [ E('span', { class: 'cleanx-stat-label' }, [ label ]), this.icon(iconType) ]),
-			E('strong', { id: strongId }, [ strongText ]),
-			E('small', {}, smallId ? [ smallPrefix, E('span', { id: smallId }, [ '0 B' ]) ] : [ smallPrefix ]),
-			E('span', { class: 'cleanx-meter' }, [ E('i', { id: meterId, style: 'width:4%' }) ])
+	card(type, label, valueId, noteId, chart) {
+		return E('article', { class: 'cleanx-stat-card is-' + type }, [
+			E('div', { class: 'cleanx-stat-top' }, [ E('span', { class: 'cleanx-stat-label' }, [ label ]), this.icon(type) ]),
+			E('strong', { id: valueId }, [ '–' ]),
+			E('small', { id: noteId }, [ '\u00a0' ]),
+			chart
 		]);
+	},
+
+	bar(id) {
+		return E('span', { class: 'cleanx-meter' }, [ E('i', { id: id }) ]);
+	},
+
+	/* the last few minutes of traffic, as a filled line */
+	spark(key) {
+		const holder = E('div');
+		holder.innerHTML = '<svg class="cleanx-spark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path/><path/></svg>';
+		const svg = holder.firstChild;
+		this.charts[key] = { paths: svg.querySelectorAll('path'), points: [] };
+		return svg;
+	},
+
+	plot(key, value) {
+		const chart = this.charts[key];
+		if (!chart) return;
+		if (value != null) chart.points.push(Math.round(value));
+		if (chart.points.length > SAMPLES) chart.points.splice(0, chart.points.length - SAMPLES);
+		if (chart.points.length === 1) chart.points.push(chart.points[0]);
+		if (!chart.points.length) return;
+		/* at least 100 kbit/s full scale, so an idle line stays flat */
+		const peak = Math.max(12500, ...chart.points) * 1.1;
+		const start = SAMPLES - chart.points.length;
+		const line = chart.points.map((v, i) => `${((start + i) / (SAMPLES - 1) * 100).toFixed(1)},${(38 - v / peak * 34).toFixed(1)}`).join('L');
+		chart.paths[0].setAttribute('d', `M${(start / (SAMPLES - 1) * 100).toFixed(1)},40L${line}L100,40Z`);
+		chart.paths[1].setAttribute('d', `M${line}`);
+	},
+
+	/* the graph continues when coming back from another page within a minute */
+	restoreHistory() {
+		try {
+			const kept = JSON.parse(window.sessionStorage.getItem('cleanx.traffic'));
+			if (!kept || Date.now() - kept.time > 60000) return;
+			for (const key of [ 'down', 'up' ]) { this.charts[key].points = kept[key]; this.plot(key); }
+		} catch (_) {}
+	},
+
+	keepHistory() {
+		try { window.sessionStorage.setItem('cleanx.traffic', JSON.stringify({ time: Date.now(), down: this.charts.down.points, up: this.charts.up.points })); }
+		catch (_) {}
 	},
 
 	async update() {
@@ -168,6 +212,9 @@ return baseclass.extend({
 		const rx = Number(stats.rx_bytes || 0);
 		const tx = Number(stats.tx_bytes || 0);
 		const now = Date.now();
+		/* LuCI's first refresh can coincide with ours; two readings from the
+		 * same moment say nothing about speed (it would show 0 B/s) */
+		if (this.previousNet && now - this.previousNet.time < 900) return;
 		let down = 0;
 		let up = 0;
 		if (this.previousNet) {
@@ -175,14 +222,17 @@ return baseclass.extend({
 			down = Math.max((rx - this.previousNet.rx) / seconds, 0);
 			up = Math.max((tx - this.previousNet.tx) / seconds, 0);
 		}
+		/* a rate needs two readings: leave the dash until the second one */
+		if (this.previousNet) {
+			this.plot('down', down);
+			this.plot('up', up);
+			this.keepHistory();
+			this.text('cleanx-down-rate', this.formatRate(down));
+			this.text('cleanx-up-rate', this.formatRate(up));
+		}
 		this.previousNet = { rx, tx, time: now };
-		this.text('cleanx-down-rate', this.formatRate(down));
-		this.text('cleanx-up-rate', this.formatRate(up));
-		this.text('cleanx-total-rx', this.formatBytes(rx));
-		this.text('cleanx-total-tx', this.formatBytes(tx));
-		this.text('cleanx-total-data', this.formatBytes(rx + tx));
-		this.meter('cleanx-down-meter', this.rateToPct(down));
-		this.meter('cleanx-up-meter', this.rateToPct(up));
+		this.text('cleanx-total-rx', _('%s in total').format(this.formatBytes(rx)));
+		this.text('cleanx-total-tx', _('%s in total').format(this.formatBytes(tx)));
 	},
 
 	updateSystem(system, cpuPct) {
@@ -203,12 +253,11 @@ return baseclass.extend({
 		}
 
 		this.text('cleanx-cpu-usage', `${cpuPct}%`);
-		this.text('cleanx-cpu-load', load);
+		this.text('cleanx-cpu-load', _('Load: %s').format(load));
 		this.meter('cleanx-cpu-meter', cpuPct);
 
 		this.text('cleanx-ram-usage', `${ramPct}%`);
-		this.text('cleanx-ram-used', `${this.formatBytes(used)} / ${this.formatBytes(memTotal)}`);
-		this.text('cleanx-ram-total', this.formatBytes(memTotal));
+		this.text('cleanx-ram-used', _('%s of %s used').format(this.formatBytes(used), this.formatBytes(memTotal)));
 		this.text('cleanx-system-uptime', uptime);
 		this.meter('cleanx-ram-meter', ramPct);
 	},
@@ -224,11 +273,6 @@ return baseclass.extend({
 		if (!Array.isArray(load) || !load.length) return { pct: 0 };
 		const avg = Number(load[0] || 0) / 65535;
 		return { pct: Math.max(0, Math.min(100, Math.round(avg * 100))) };
-	},
-
-	rateToPct(bytesPerSecond) {
-		const mbps = (bytesPerSecond * 8) / 1000000;
-		return Math.max(4, Math.min(100, mbps));
 	},
 
 	formatBytes(value) {
@@ -253,6 +297,7 @@ return baseclass.extend({
 		return `${s}s`;
 	},
 
-	text(id, value) { const el = document.getElementById(id); if (el) el.textContent = value; },
-	meter(id, pct) { const el = document.getElementById(id); if (el) el.style.width = Math.max(4, Math.min(100, pct || 4)) + '%'; }
+	/* unchanged values are left alone, so they cost no layout */
+	text(id, value) { const el = document.getElementById(id); if (el && el.textContent !== value) el.textContent = value; },
+	meter(id, pct) { const el = document.getElementById(id); if (el) el.style.width = Math.max(2, Math.min(100, pct || 0)) + '%'; }
 });

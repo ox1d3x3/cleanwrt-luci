@@ -20,7 +20,7 @@
 ---
 
 <p align="center">
-  <img src="docs/screenshots/cleanx-dark-light-overview.png" alt="CleanX overview dashboard in dark and light mode" width="100%">
+  <img src="docs/screenshots/cleanx-overview.png" alt="CleanX overview dashboard in dark and light mode" width="100%">
 </p>
 
 CleanX gives LuCI a calmer, easier-to-read interface without changing how
@@ -48,14 +48,15 @@ See [Installation](#installation) for step-by-step instructions and other option
 ## Features
 
 - **Dark and light modes** that follow your system setting, with a one-click toggle.
-- **Responsive layout** — a sidebar with icons on desktop and a slide-out drawer on phones and tablets.
-- **Live Overview dashboard** showing WAN download/upload speed, traffic totals, CPU, RAM and uptime.
+- **Made for every screen** — a sidebar that folds away on desktop and slides in on phones, and tables that turn into readable rows when they don't fit.
+- **Live Overview dashboard** with graphs of your download and upload speed, traffic totals, CPU, memory, uptime and WAN state.
 - **Network Map** — every device on your Wi-Fi and LAN, live, with type icons, signal, speed and the LAN port it is plugged into. Rename devices and pick their icons. [More below](#network-map).
 - **Matching login page.**
-- **Readable LuCI pages** — tidier cards, forms, tabs, tables, modals and action buttons across Status, Network, Wireless, Firewall, System, Software and more.
+- **Readable LuCI pages** — one consistent look for cards, forms, switches, tabs, tables and dialogs across Status, Network, Wireless, Firewall, System, Software and more.
+- **Nothing out of reach** — the Save bar stays at the bottom of the window, and LuCI's *Unsaved Changes* and auto-refresh buttons sit in the top bar.
 - **Upgrade-friendly** — the standalone install keeps Attended Sysupgrade working and survives firmware upgrades with your settings.
 - **Lightweight** — pure CSS and JavaScript, no compiled code, no extra daemons. Runs on every router CPU.
-- **Fast on any device** — smooth at 60 fps even in browsers without graphics acceleration (virtual machines, remote desktops, old laptops, budget phones), and it adds no router requests to LuCI's pages beyond the Overview dashboard and the Network Map.
+- **Fast on any device** — one small stylesheet (65 KB) and an 11 KB menu script. Pages cost the browser about as much styling work as LuCI's stock theme, animations run at 60 fps even without graphics acceleration, and CleanX adds no router requests beyond the Overview dashboard and the Network Map.
 - **Settings page** — System → CleanX Theme for the colour scheme, animations, the Overview dashboard and the Network Map.
 - **Gets along with other themes** — pages another installed theme adds for itself (its own overview, network map or settings) are left out of CleanX's menu, and CleanX opens its own pages instead.
 
@@ -65,9 +66,11 @@ See [Installation](#installation) for step-by-step instructions and other option
 | --- | --- |
 | ![Network Map in dark mode](docs/screenshots/cleanx-network-map.png) | ![Device details dialog with icon picker](docs/screenshots/cleanx-network-map-device.png) |
 
-| Channel analysis | Realtime graphs |
+| Interfaces | Firewall rules |
 | --- | --- |
-| ![Channel analysis in dark and light mode](docs/screenshots/cleanx-dark-light-channel-analysis.png) | ![Realtime load graphs in dark and light mode](docs/screenshots/cleanx-dark-light-realtime-load.png) |
+| ![Network interfaces in dark mode](docs/screenshots/cleanx-interfaces.png) | ![Firewall traffic rules in light mode](docs/screenshots/cleanx-firewall.png) |
+
+![CleanX on a phone: Overview, Network Map, firewall zones and the menu](docs/screenshots/cleanx-phone.png)
 
 ## Network Map
 
@@ -258,7 +261,7 @@ with `uci`:
 | --- | --- | --- | --- |
 | `mode` | `auto`, `light`, `dark` | `auto` | Colour scheme. `auto` follows the browser/OS. A scheme picked with the switch in the top bar overrides this in that browser. |
 | `dashboard` | `1`, `0` | `1` | Show the live dashboard on Status → Overview. |
-| `animations` | `balanced`, `full`, `off` | `balanced` | `balanced`: hover effects, and icon animations that play briefly after a page loads. `full`: icon animations loop continuously and the background drifts (needs a fast GPU). `off`: no motion (the Network Map then shows busy links highlighted but still). |
+| `animations` | `balanced`, `full`, `off` | `balanced` | `balanced`: short transitions that follow what you do. `full`: the background also drifts slowly (best with a fast GPU). `off`: no motion (the Network Map then shows busy links highlighted but still). |
 | `netmap_interval` | `3` – `60` | `5` | Seconds between Network Map refreshes while the page is open. |
 
 For example, to default to dark mode and turn animations off:
@@ -349,17 +352,17 @@ Before publishing, CI runs two test suites:
   CleanX and once with stock LuCI (Bootstrap). The release is blocked if
   anything works with Bootstrap but not with CleanX, or if CleanX shows
   something LuCI hides. The same jobs check the Network Map (light and dark,
-  access-point mode, renaming a device), the login page, CleanX alongside
-  another theme, and the health of every page at rest: no JavaScript errors, sideways
+  access-point mode, renaming a device), the login page, the sidebar and phone
+  menu, the Overview's live graphs, CleanX alongside another theme, and the health of every page at rest: no JavaScript errors, sideways
   scrolling, oversized graphics, broken images, controls pushed off-screen or
   extra router requests compared with stock LuCI.
 
 To cut a new release:
 
 ```sh
-scripts/bump-version.sh 0.6.8   # updates every version string
-# add a "## [0.6.8]" section to CHANGELOG.md
-git commit -am "Release v0.6.8" && git push
+scripts/bump-version.sh 0.7.0   # updates every version string
+# add a "## [0.7.0]" section to CHANGELOG.md
+git commit -am "Release v0.7.0" && git push
 ```
 
 ## Project layout
@@ -374,7 +377,6 @@ root/etc/config/cleanx            Default theme settings
 root/etc/uci-defaults/            Registers the theme on package installs
 root/usr/share/luci/menu.d/       Adds Network Map and CleanX Theme to the LuCI menu
 root/usr/share/rpcd/acl.d/        Permissions for the dashboard and Network Map
-preview/                          Static mock pages for checking styles in a browser
 cleanx-apply.sh                   Standalone installer / updater / uninstaller (runs on the router)
 scripts/                          Build, archive and version tools
 tests/                            Installer tests against a simulated OpenWrt root
@@ -382,11 +384,6 @@ tests/ui/                         UI interaction audit against stock LuCI (see D
 ```
 
 ## Development
-
-Open [`preview/index.html`](preview/index.html) in a browser to see the theme on
-static mock pages; [`preview/compat/`](preview/compat/index.html) contains mocks
-of the more complex LuCI pages. Both load the stylesheet straight from
-`htdocs/`, so edits show up on reload.
 
 To run the same UI interaction audit as CI (needs Node.js, Python 3, git,
 cmake and the json-c headers):

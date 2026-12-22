@@ -4,6 +4,56 @@ All notable changes to CleanX are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-22
+
+A new stylesheet, written from scratch. The old one had grown to 10,400 lines
+of fixes on top of fixes (4,110 `!important`s), which made pages slow and left
+visible faults. Every control was compared with stock LuCI again.
+
+### Added
+- **"Unsaved Changes" and auto-refresh buttons in the top bar.** LuCI shows
+  these in the page header, but CleanX's header had no place for them, so they
+  never appeared.
+- **Traffic graphs** for download and upload on the Overview. They continue
+  when you come back from another page. The first speeds appear after about a
+  second instead of five.
+- **The sidebar folds away** on desktop with the menu button, remembered in
+  that browser. Its sections fold open in place, and only the current one is
+  open at first.
+- The Save bar stays at the bottom of the window on long pages.
+- Moving between pages cross-fades the content while the sidebar stays put (in
+  browsers that support it), and the sidebar is part of the first paint.
+
+### Changed
+- **New look, same identity:** calmer type, one level of cards, switches for
+  on/off options, clearer buttons, matching login page and logo.
+- **Much faster.** Measured on eight pages with the processor slowed four
+  times, against 0.6.8:
+  - stylesheet 360 KB to 65 KB, menu script 46 KB to 11 KB (source size);
+  - 5 to 18 times less styling work, now about the same as the stock theme;
+  - pages show in about 0.25 s instead of 0.55 s;
+  - 50 to 97 % less processor time while a page is just open;
+  - scrolling the Overview at 60 fps instead of 44 without a graphics card.
+- CleanX no longer rewrites LuCI's tables, buttons and dropdowns after each
+  refresh. *Save & Apply* and *Diagnostics* use LuCI's own buttons again.
+- **Tables that don't fit** become labelled rows, on phones and in narrow
+  windows, instead of being cut off or scrolling sideways.
+- Pages can be zoomed on phones.
+
+### Fixed
+- Tables had a grey background in light mode.
+- Hard-edged wedges on the dashboard and Network Map cards, and a visible
+  rectangle behind the dashboard.
+- Columns and buttons cut off on Processes, Wireless and Firewall Zones.
+- The colour-scheme switch had no visible icon.
+- LuCI's detail tooltips on Interfaces and Devices were removed from the page;
+  they show on hover again.
+
+### Removed
+- The "Loading LuCI" screen, click ripples and scroll progress bar.
+- The static mock pages in `preview/`; `tests/ui` shows the theme on real LuCI
+  pages. It now covers System → Software and CleanX's own shell too.
+
 ## [0.6.8] - 2026-11-06
 
 ### Fixed
@@ -421,6 +471,7 @@ was found that way and is now covered by an automated test.
 - Overview Network and Wireless sections space labels and values cleanly.
 - Modern compact Show/Hide buttons.
 
+[0.7.0]: https://github.com/Ox1d3x3/cleanwrt-luci/compare/v0.6.8...v0.7.0
 [0.6.8]: https://github.com/Ox1d3x3/cleanwrt-luci/compare/v0.6.7...v0.6.8
 [0.6.7]: https://github.com/Ox1d3x3/cleanwrt-luci/compare/v0.6.6...v0.6.7
 [0.6.6]: https://github.com/Ox1d3x3/cleanwrt-luci/compare/v0.6.5...v0.6.6

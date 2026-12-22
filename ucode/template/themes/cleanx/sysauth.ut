@@ -4,7 +4,7 @@
 
 <div class="cleanx-login-screen">
 	<div class="cleanx-login-bg" aria-hidden="true">
-		<span></span><span></span><span></span><span></span>
+		<span></span><span></span>
 	</div>
 
 	<form method="post" class="cleanx-login-card">

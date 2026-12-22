@@ -38,41 +38,37 @@
 	<script>location.replace({{ sprintf('%J', dispatcher.build_url(redirect_to)) }});</script>
 	{% endif %}
 	<title>{{ striptags(`${boardinfo.hostname ?? '?'}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`) }}</title>
-	<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
-	<meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
-	<meta name="theme-color" content="#050507" media="(prefers-color-scheme: dark)">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<meta name="theme-color" content="#f2f4f9">
 	<meta name="color-scheme" content="light dark">
+	<meta name="darkreader-lock">
 	<script>
-	(function () {
-		var key = 'cleanx.theme';
-		var saved = null;
-		try { saved = localStorage.getItem(key); } catch (e) {}
-		/* only a scheme picked with the top-bar switch overrides the router's setting */
-		if (saved !== 'light' && saved !== 'dark') saved = null;
-		saved = saved || '{{ entityencode(theme_mode, true) }}' || 'auto';
-		var dark = saved === 'dark' || (saved !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-		document.documentElement.dataset.cleanxTheme = dark ? 'dark' : 'light';
-		document.documentElement.dataset.cleanxThemeChoice = saved;
-	})();
+	/* before the first paint: colour scheme and folded sidebar */
+	(function (html) {
+		var get = function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } };
+		var media = window.matchMedia('(prefers-color-scheme: dark)');
+		window.cleanxApplyTheme = function () {
+			/* only a scheme picked with the top-bar switch overrides the router's setting */
+			var picked = get('cleanx.theme');
+			var mode = picked === 'light' || picked === 'dark' ? picked : (html.dataset.cleanxMode || 'auto');
+			var dark = mode === 'dark' || (mode !== 'light' && media.matches);
+			html.dataset.cleanxTheme = dark ? 'dark' : 'light';
+			html.dataset.cleanxThemeChoice = mode;
+			html.dataset.darkmode = dark ? 'true' : 'false';   /* read by some LuCI apps */
+			document.querySelector('meta[name="theme-color"]').content = dark ? '#080a10' : '#f2f4f9';
+		};
+		window.cleanxApplyTheme();
+		if (media.addEventListener) media.addEventListener('change', window.cleanxApplyTheme);
+		if (get('cleanx.sidebar') === 'closed') html.dataset.cleanxSidebar = 'closed';
+		if (html.dataset.cleanxAnimations === 'off')
+			window.addEventListener('pagereveal', function (ev) { if (ev.viewTransition) ev.viewTransition.skipTransition(); });
+	})(document.documentElement);
 	</script>
 	{% if (blank_page): %}
-	<link rel="stylesheet" href="{{ media }}/login.css?v=0.6.8">
+	<link rel="stylesheet" href="{{ media }}/login.css?v=0.7.0">
 	{% else %}
-	<link rel="stylesheet" href="{{ media }}/main.css?v=0.6.8">
+	<link rel="stylesheet" href="{{ media }}/main.css?v=0.7.0">
 	{% endif %}
-
-	<script>
-	(function () {
-		function hideCleanXLoader() {
-			var el = document.getElementById('cleanx-page-loader');
-			if (el) el.classList.add('cleanx-hidden');
-		}
-		window.addEventListener('error', hideCleanXLoader);
-		window.addEventListener('unhandledrejection', hideCleanXLoader);
-		window.addEventListener('load', hideCleanXLoader, { once: true });
-		setTimeout(hideCleanXLoader, 3000);
-	})();
-	</script>
 	<link rel="icon" href="{{ media }}/images/logo.svg" sizes="any" type="image/svg+xml">
 	{% if (node?.css): %}
 	<link rel="stylesheet" href="{{ resource }}/{{ node.css }}">
@@ -85,61 +81,70 @@
 </head>
 <body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}" data-page="{{ entityencode(join('-', ctx.request_path), true) }}" data-cleanx-dashboard="{{ dashboard }}">
 	{% if (!blank_page): %}
-	<div id="cleanx-page-loader" aria-hidden="true">
-		<div class="cleanx-loader-mark">CX</div>
-		<div class="cleanx-loader-text">Loading LuCI</div>
-	</div>
-	<div id="cleanx-scroll-progress" aria-hidden="true"></div>
-
-	<div class="cleanx-bg" aria-hidden="true">
-		<div class="cleanx-blob cleanx-blob-a"></div>
-		<div class="cleanx-blob cleanx-blob-b"></div>
-		<div class="cleanx-blob cleanx-blob-c"></div>
-	</div>
+	<div class="cleanx-bg" aria-hidden="true"></div>
 
 	<div class="cleanx-app-shell">
 		<aside class="cleanx-sidebar" id="cleanx-sidebar">
-			<a class="cleanx-brand" href="{{ dispatcher.build_url() }}">
-				<span class="cleanx-brand-mark">CX</span>
-				<span class="cleanx-brand-text">
-					<strong>{{ striptags(boardinfo.hostname ?? 'OpenWrt') }}</strong>
-					<small>{{ version.distname }} {{ version.distversion }}</small>
-				</span>
-			</a>
-			<div class="cleanx-router-pill"><span></span>{{ _('Online') }}</div>
+			<div class="cleanx-sidebar-head">
+				<a class="cleanx-brand" href="{{ dispatcher.build_url() }}">
+					<img class="cleanx-brand-mark" src="{{ media }}/images/logo.svg" width="40" height="40" alt="">
+					<span class="cleanx-brand-text">
+						<strong>{{ striptags(boardinfo.hostname ?? 'OpenWrt') }}</strong>
+						<small>{{ version.distname }} {{ version.distversion }}</small>
+					</span>
+				</a>
+				<button class="cleanx-icon-button cleanx-sidebar-close" id="cleanx-sidebar-close" type="button" aria-label="{{ _('Close') }}">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+				</button>
+			</div>
 			<nav class="cleanx-main-nav" aria-label="{{ _('Main navigation') }}">
-				<ul class="nav" id="topmenu" style="display:none"></ul>
+				<ul class="nav" id="topmenu"></ul>
 			</nav>
+			<script>
+			/* Draw the menu of the last page straight away, so it is part of the
+			   first paint; menu-cleanx.js then replaces it only if it changed. */
+			(function (ul, path) {
+				window.cleanxMarkNav = function (ul, path) {
+					ul.querySelectorAll('li').forEach(function (li) {
+						var here = (path + '/').indexOf(li.dataset.path + '/') === 0, a = li.firstElementChild;
+						if (!here) return;
+						li.classList.add('active');
+						if (li.classList.contains('has-sub')) { li.classList.add('open'); a.setAttribute('aria-expanded', 'true'); }
+						else a.setAttribute('aria-current', 'page');
+					});
+				};
+				/* never draw markup kept by another version or language */
+				window.cleanxNavKey = '{{ dispatcher.lang }} v=0.7.0';
+				try {
+					var kept = JSON.parse(sessionStorage.getItem('cleanx.nav'));
+					if (!kept || kept.key !== window.cleanxNavKey) return;
+					ul.innerHTML = window.cleanxNavMarkup = kept.html;
+					window.cleanxMarkNav(ul, path);
+				} catch (e) {}
+			})(document.getElementById('topmenu'), {{ sprintf('%J', join('/', ctx?.path ?? [])) }});
+			</script>
 		</aside>
+		<div class="cleanx-scrim" id="cleanx-scrim"></div>
 
 		<div class="cleanx-main-column">
 			<header class="cleanx-topbar">
-				<button class="cleanx-icon-button cleanx-mobile-menu" id="cleanx-mobile-menu" type="button" aria-label="{{ _('Menu') }}" aria-expanded="false">
-					<svg class="cleanx-mobile-menu-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
-					<span></span><span></span><span></span>
+				<button class="cleanx-icon-button cleanx-mobile-menu" id="cleanx-mobile-menu" type="button" title="{{ _('Menu') }}" aria-label="{{ _('Menu') }}" aria-controls="cleanx-sidebar" aria-expanded="false">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
 				</button>
 				<div class="cleanx-page-title">
 					<span>{{ striptags(boardinfo.hostname ?? 'OpenWrt') }}</span>
 					<strong>{{ dispatched?.title ? _(dispatched.title) : _('Dashboard') }}</strong>
 				</div>
 				<div class="cleanx-top-actions">
+					<div id="indicators"></div>
+					<ul class="cleanx-mode-menu" id="modemenu" style="display:none"></ul>
 					<span id="cleanx-clock" class="cleanx-clock"></span>
-					<ul class="breadcrumb cleanx-mode-menu" id="modemenu" style="display:none"></ul>
-					<button class="cleanx-theme-toggle" id="cleanx-theme-toggle" type="button" title="{{ _('Toggle theme') }}" aria-label="{{ _('Toggle theme') }}">
-						<span class="cleanx-theme-toggle-knob"></span>
+					<button class="cleanx-icon-button cleanx-theme-toggle" id="cleanx-theme-toggle" type="button" title="{{ _('Toggle theme') }}" aria-label="{{ _('Toggle theme') }}">
+						<svg class="cleanx-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg>
+						<svg class="cleanx-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.2 8.2 0 1 0 10.2 10.2z"/></svg>
 					</button>
 				</div>
 			</header>
-
-			<div class="cleanx-mobile-drawer" id="cleanx-mobile-drawer" aria-hidden="true">
-				<div class="cleanx-mobile-drawer-card">
-					<div class="cleanx-mobile-drawer-head">
-						<strong>{{ _('Menu') }}</strong>
-						<button id="cleanx-mobile-close" type="button" aria-label="{{ _('Close') }}">×</button>
-					</div>
-					<ul id="cleanx-mobile-list" class="cleanx-mobile-list"></ul>
-				</div>
-			</div>
 
 			<main class="cleanx-content" id="maincontent">
 				<div class="cleanx-tabbar" id="tabmenu" style="display:none"></div>

@@ -279,6 +279,9 @@ function interfaces() {
 
 const LOGTEXT = Array.from({ length: 30 }, (_, i) => `Thu Nov  5 15:${String(10 + i).padStart(2, '0')}:00 2026 daemon.info dnsmasq[1600]: query[A] example${i}.org from 192.168.1.${100 + i}`).join('\n');
 
+// WAN traffic that rises and falls, for the Overview's graphs
+const wave = (base, mbps, period) => { const t = Date.now() / 1000 - T0 + 600; return base + Math.floor(mbps * 125000 * (t + period / 14 * Math.sin(t / period * 6.283) + period / 46 * Math.sin(t / period * 20))); };
+const wanStats = () => ({ ...STATS, rx_bytes: wave(4e9, 42, 47), tx_bytes: wave(9e8, 9, 31) });
 function now() { return Math.floor(Date.now() / 1000); }
 
 // Returns [code, data] like ubus; code 0 = OK, 4 = not found, 3 = method not found
@@ -332,7 +335,7 @@ function call(object, method, args = {}) {
 	case 'luci-rpc.getDHCPLeases': return [0, { dhcp_leases: [{ hostname: 'laptop', ipaddr: '192.168.1.101', macaddr: 'aa:bb:cc:dd:ee:02', expires: 40000 }, { hostname: 'phone', ipaddr: '192.168.1.102', macaddr: 'aa:bb:cc:dd:ee:03', expires: 30000 }], dhcp6_leases: [{ hostname: 'laptop', ip6addrs: ['fd3c:9e5a:21b0::101/128'], duid: '000100012a3b4c5d', expires: 40000 }] }];
 	case 'network.interface.dump': return [0, interfaces()];
 	case 'network.interface.status': { const i = interfaces().interface.find((x) => x.interface === args.interface); return i ? [0, i] : [4]; }
-	case 'network.device.status': { const d = NETDEVS[args.name]; return d ? [0, { ...d, statistics: STATS, carrier: true, speed: '1000F' }] : [0, Object.fromEntries(Object.entries(NETDEVS).map(([n, v]) => [n, { ...v, statistics: STATS }]))]; }
+	case 'network.device.status': { const d = NETDEVS[args.name]; return d ? [0, { ...d, statistics: args.name === 'wan' ? wanStats() : STATS, carrier: true, speed: '1000F' }] : [0, Object.fromEntries(Object.entries(NETDEVS).map(([n, v]) => [n, { ...v, statistics: STATS }]))]; }
 	case 'network.get_proto_handlers': return [0, { static: { no_device: false, no_proto_task: true }, dhcp: {}, dhcpv6: {}, pppoe: {}, none: { no_device: false }, '6in4': { no_device: true }, pppoa: {}, pptp: { no_device: true } }];
 	case 'network.wireless.status': return [0, WIRELESS];
 	case 'network.rrdns.lookup': return [0, {}];
@@ -378,4 +381,22 @@ function call(object, method, args = {}) {
 	return null;
 }
 
-module.exports = { call, UCI, setScenario };
+// Commands LuCI runs through cgi-exec: the Software page's package lists.
+// 25.12 (apk) reads JSON, 24.10 (opkg) control-file text.
+const PKGS = [
+	['luci-theme-cleanx', '0.7.0-r1', 41000, 'CleanX Theme - modern LuCI theme with live dashboard widgets', []],
+	['luci-base', '26.100.1', 184000, 'LuCI core libraries', ['rpcd', 'ucode', 'liblucihttp-ucode']],
+	['dnsmasq', '2.91-r2', 152000, 'It is intended to provide coupled DNS and DHCP service to a LAN.', ['libubus']],
+	['tcpdump', '4.99.5-r1', 322000, 'Network monitoring and data acquisition tool', ['libpcap1']],
+	['luci-app-statistics', '26.120.2', 96000, 'LuCI Statistics Application', ['collectd', 'rrdtool1', 'luci-base']],
+	['kmod-usb-net-rtl8152', '6.6.73-r1', 21400, 'Kernel module for USB-to-Ethernet Realtek convertors', ['kmod-usb-net', 'kmod-crypto-sha256']],
+	...Array.from({ length: 140 }, (_, i) => ['mock-package-' + (i + 1), '1.' + i + '-r1', 5000 + i * 731, 'A stand-in package with a description long enough to wrap on a narrow window', ['libc']])
+];
+function exec(command) {
+	const list = /list-installed/.test(command) ? PKGS.slice(0, 3) : /list-available/.test(command) ? PKGS.slice(2) : null;
+	if (!list) return '';
+	if (!/^24/.test(process.env.OWVER || '')) return JSON.stringify(list.map(([name, version, size, description, depends]) => ({ name, version, 'file-size': size, description, depends, provides: [] })));
+	return list.map(([name, version, size, description, depends]) => `Package: ${name}\nVersion: ${version}\nDepends: ${depends.join(', ')}\nStatus: install user installed\nSize: ${size}\nDescription: ${description}\n\n`).join('');
+}
+
+module.exports = { exec, call, UCI, setScenario };

@@ -1,14 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="CleanX">
-  <defs>
-    <linearGradient id="g" x1="10" y1="10" x2="118" y2="118" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#7dd3fc"/>
-      <stop offset="0.55" stop-color="#60a5fa"/>
-      <stop offset="1" stop-color="#a78bfa"/>
-    </linearGradient>
-    <filter id="s" x="-30%" y="-30%" width="160%" height="160%">
-      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#2563eb" flood-opacity=".28"/>
-    </filter>
-  </defs>
-  <rect x="12" y="12" width="104" height="104" rx="30" fill="url(#g)" filter="url(#s)"/>
-  <path d="M37 40l18 24-19 25h14l12-16 12 16h15L70 64l18-24H74L63 55 52 40H37z" fill="#fff"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="CleanX"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#12b5ff"/><stop offset=".55" stop-color="#1271ee"/><stop offset="1" stop-color="#6a4df2"/></linearGradient></defs><rect width="64" height="64" rx="19" fill="url(#g)"/><path d="M29 25.5a8.5 8.5 0 1 0 0 13M37 24l14 16M51 24 37 40" fill="none" stroke="#fff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg>

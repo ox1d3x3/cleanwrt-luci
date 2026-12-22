@@ -145,7 +145,12 @@ http.createServer((req, res) => {
 		});
 		return;
 	}
-	if (url.pathname.startsWith('/cgi-bin/cgi-exec')) return send(200, 'text/plain', '');
+	if (url.pathname.startsWith('/cgi-bin/cgi-exec')) {
+		let body = '';
+		req.on('data', (c) => body += c);
+		req.on('end', () => send(200, 'text/plain', mock.exec(new URLSearchParams(body).get('command') || '')));
+		return;
+	}
 	if (url.pathname === '/__unknown') return send(200, 'application/json', JSON.stringify(Object.fromEntries(unknownCalls)));
 	if (url.pathname === '/__scenario') { mock.setScenario(url.searchParams.get('name')); return send(200, 'text/plain', 'ok'); }
 	if (url.pathname === '/__coexist') { coexist = url.searchParams.get('on') === '1'; TREE = buildTree(); return send(200, 'text/plain', 'ok'); }

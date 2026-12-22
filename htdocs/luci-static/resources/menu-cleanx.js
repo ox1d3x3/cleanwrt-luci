@@ -2,325 +2,126 @@
 'require baseclass';
 'require ui';
 
+/*
+ * CleanX shell: the sidebar menu, page tabs, colour-scheme switch and clock.
+ *
+ * LuCI's own controls (tables, dropdowns, dialogs, Save & Apply) are left
+ * exactly as LuCI builds them and are styled by main.css alone. The one thing
+ * done to the page content is fitTables(): a class on tables too wide for
+ * their card.
+ */
+
+const ICONS = {
+	status:   '<rect x="3.5" y="3.5" width="7" height="8" rx="2"/><rect x="13.5" y="3.5" width="7" height="5" rx="2"/><rect x="13.5" y="12.5" width="7" height="8" rx="2"/><rect x="3.5" y="15.5" width="7" height="5" rx="2"/>',
+	network:  '<circle cx="12" cy="12" r="8.7"/><path d="M3.3 12h17.4"/><path d="M12 3.3c2.4 2.4 3.6 5.3 3.6 8.7s-1.2 6.3-3.6 8.7c-2.4-2.4-3.6-5.3-3.6-8.7S9.6 5.7 12 3.3z"/>',
+	system:   '<path d="M4 7h9M17.5 7H20M4 12h2.5M11 12h9M4 17h9M17.5 17H20"/><circle cx="15.2" cy="7" r="2.2"/><circle cx="8.7" cy="12" r="2.2"/><circle cx="15.2" cy="17" r="2.2"/>',
+	services: '<path d="M12 3.3l8 4.2-8 4.2-8-4.2z"/><path d="M4 12l8 4.2 8-4.2"/><path d="M4 16.5l8 4.2 8-4.2"/>',
+	vpn:      '<rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><path d="M12 14.5v2"/>',
+	nas:      '<rect x="3.5" y="4" width="17" height="7" rx="2.2"/><rect x="3.5" y="13" width="17" height="7" rx="2.2"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/>',
+	statistics: '<path d="M4 20h16"/><path d="M7 16v-5M12 16V6M17 16v-8"/>',
+	docker:   '<path d="M12 3.2l8 4.4v8.8l-8 4.4-8-4.4V7.6z"/><path d="M4.3 7.8L12 12l7.7-4.2M12 12v8.6"/>',
+	logout:   '<path d="M10 20.5H6.5a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2H10"/><path d="M15.5 16l4-4-4-4M19.5 12H10"/>',
+	'cleanx-netmap': '<rect x="9" y="3" width="6" height="5" rx="1.6"/><rect x="3" y="16" width="6" height="5" rx="1.6"/><rect x="15" y="16" width="6" height="5" rx="1.6"/><path d="M12 8v4M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2"/>',
+	other:    '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12h7M12 8.5v7"/>'
+};
+
+const store = {
+	get(area, key) { try { return window[area].getItem(key); } catch (e) { return null; } },
+	set(area, key, value) { try { window[area].setItem(key, value); } catch (e) {} }
+};
+
 return baseclass.extend({
-
 	__init__() {
-		/* Start the loader failsafe first. Some LuCI pages expose unusual DOM
-		 * structures; if a later optional enhancer throws, the UI must not remain
-		 * hidden behind the loading overlay. */
-		this.passes = [];
-		this.removeLoader();
-
-		const safe = (name, fn) => {
-			try { fn.call(this); }
-			catch (err) {
-				console.warn('[CleanX] Optional enhancer skipped:', name, err);
-				this.removeLoader();
-			}
-		};
-
-		ui.menu.load()
-			.then((tree) => this.render(tree))
-			.catch((err) => console.warn('[CleanX] Menu render skipped:', err))
-			.finally(() => this.removeLoader());
-
-		/* One-off bindings (event listeners, timers). */
-		safe('shell controls', this.bindShellControls);
-		safe('change indicator', this.patchChangeIndicator);
-		safe('clock', this.startClock);
-		safe('progress', this.startProgress);
-		safe('ripples', this.bindRipples);
-		safe('button feedback', this.bindButtonFeedback);
-		safe('toast', this.installToast);
-
-		/* DOM enhancement passes. Each one registers itself with addPass() and
-		 * they all share a single MutationObserver (see startPassScheduler). The
-		 * registration order is the execution order and matters: the table
-		 * classifier relies on the wrappers added by enhanceLuciContent, and the
-		 * tooltip cleanup relies on the classifier's table classes. */
-		safe('luci content', this.enhanceLuciContent);
-		safe('table classifier', this.classifyLuciTables);
-		safe('interfaces device tooltip cleanup', this.cleanupInterfaceDeviceTooltips);
-		safe('diagnostics actions', this.splitDiagnosticDropdownActions);
-		safe('modal details', this.fixModalAndShellDetails);
-		safe('dns controls', this.polishDnsAndActionControls);
-		safe('native controls', this.stabiliseNativeLuciControls);
-		safe('apply dropdown', this.splitApplyDropdown);
-
-		safe('pass scheduler', this.startPassScheduler);
+		this.bindShell();
+		this.startClock();
+		this.fitTables();
+		ui.menu.load().then((tree) => this.render(tree));
 	},
 
-	/* ------------------------------------------------------------------ *
-	 * Shared DOM pass scheduler
-	 *
-	 * Previously every enhancer created its own MutationObserver on the
-	 * document body plus four startup timers, and the enhancers re-triggered
-	 * each other through their own DOM writes. On pages that refresh often
-	 * (Overview, Processes, Realtime Graphs) that meant many full-page scans
-	 * per second. Now all passes run together, at most once per animation
-	 * frame, and the observer is paused while CleanX edits the DOM so its own
-	 * changes never schedule another run.
-	 * ------------------------------------------------------------------ */
-
-	addPass(name, fn) {
-		this.passes.push({ name, fn });
-	},
-
-	runPasses() {
-		for (const pass of this.passes) {
-			try { pass.fn(); }
-			catch (err) { console.warn('[CleanX] Enhancer pass failed:', pass.name, err); }
-		}
-	},
-
-	startPassScheduler() {
-		const target = document.body;
-		const options = { childList: true, subtree: true };
-		let observer = null;
-		let queued = false;
-
-		const run = () => {
-			queued = false;
-			if (observer) observer.disconnect();
-			try { this.runPasses(); }
-			finally { if (observer) observer.observe(target, options); }
-		};
-
-		const schedule = () => {
-			if (queued) return;
-			queued = true;
-			window.requestAnimationFrame(run);
-		};
-
-		/* Passes that trigger native LuCI behaviour (e.g. clicking a tab) can
-		 * request one follow-up run for DOM changes made while paused. */
-		this.requestPass = schedule;
-
-		if (window.MutationObserver) observer = new MutationObserver(schedule);
-		run();
-		window.addEventListener('load', schedule, { once: true });
-		setTimeout(schedule, 250);
-		setTimeout(schedule, 1000);
-	},
-
-	storageGet(key) {
-		try { return window.localStorage.getItem(key); }
-		catch (_) { return null; }
-	},
-
-	storageSet(key, value) {
-		try { window.localStorage.setItem(key, value); }
-		catch (_) {}
-	},
-
-	icon(name) {
-		const key = String(name || '').toLowerCase();
-		const icons = {
-			overview: '<svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/></svg>',
-			status: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/></svg>',
-			network: '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M12 7v6"/><path d="M12 13L5 17"/><path d="M12 13l7 4"/></svg>',
-			wireless: '<svg viewBox="0 0 24 24"><path d="M5 12.5a11 11 0 0 1 14 0"/><path d="M1.5 9a16 16 0 0 1 21 0"/><path d="M8.5 16a6 6 0 0 1 7 0"/><path d="M12 20h.01"/></svg>',
-			interfaces: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9h10"/><path d="M7 13h4"/><path d="M15 13h2"/></svg>',
-			firewall: '<svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-5"/></svg>',
-			routing: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><path d="M9 6h4a5 5 0 0 1 5 5v4"/><path d="M13 11h5"/></svg>',
-			vpn: '<svg viewBox="0 0 24 24"><rect x="3" y="10" width="18" height="11" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/><path d="M12 15v2"/></svg>',
-			dhcp: '<svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M4 17h16"/><path d="M7 7v10"/><path d="M17 7v10"/><path d="M12 3v18"/></svg>',
-			dns: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15 15 0 0 1 0 20"/><path d="M12 2a15 15 0 0 0 0 20"/></svg>',
-			system: '<svg viewBox="0 0 24 24"><path d="M12 15.5A3.5 3.5 0 1 0 12 8a3.5 3.5 0 0 0 0 7.5z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.35a1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.56V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09A1.7 1.7 0 0 0 19.4 15z"/></svg>',
-			software: '<svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7L12 12l8.7-5"/><path d="M12 22V12"/></svg>',
-			services: '<svg viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-8 8l-7 7a2.1 2.1 0 0 1-3-3l7-7a6 6 0 0 1 8-8z"/></svg>',
-			reboot: '<svg viewBox="0 0 24 24"><path d="M1 4v6h6"/><path d="M23 20v-6h-6"/><path d="M20.5 9A9 9 0 0 0 5.6 5.6L1 10m22 4-4.6 4.4A9 9 0 0 1 3.5 15"/></svg>',
-			logout: '<svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>',
-			admin: '<svg viewBox="0 0 24 24"><path d="M12 2l3 7 7 1-5 5 1 7-6-3.5L6 22l1-7-5-5 7-1z"/></svg>',
-			'cleanx-netmap': '<svg viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="5" rx="1.5"/><rect x="2.5" y="16.5" width="6" height="5" rx="1.5"/><rect x="15.5" y="16.5" width="6" height="5" rx="1.5"/><path d="M12 7.5v4.5"/><path d="M5.5 16.5V14a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v2.5"/></svg>'
-		};
-		const fallbackKey = icons[key] ? key : (icons[key.split('_')[0]] ? key.split('_')[0] : 'status');
-		const safeKey = fallbackKey.replace(/[^a-z0-9_-]/g, '-');
-		const wrap = E('span', {
-			class: 'cleanx-nav-icon cleanx-live-icon cleanx-nav-icon-' + safeKey,
-			'data-cleanx-icon': safeKey,
-			'aria-hidden': 'true'
-		});
-		wrap.innerHTML = icons[fallbackKey] || icons.status;
-		return wrap;
-	},
-
-	bindShellControls() {
-		const themeKey = 'cleanx.theme';
+	bindShell() {
 		const html = document.documentElement;
+		const button = document.getElementById('cleanx-mobile-menu');
 		const toggle = document.getElementById('cleanx-theme-toggle');
-		const mobileBtn = document.getElementById('cleanx-mobile-menu');
-		const mobileDrawer = document.getElementById('cleanx-mobile-drawer');
-		const mobileClose = document.getElementById('cleanx-mobile-close');
+		const sidebar = document.getElementById('cleanx-sidebar');
+		const nav = document.getElementById('topmenu');
+		const narrow = window.matchMedia('(max-width: 960px)');
+		if (!button || !toggle || !sidebar || !nav) return;
 
-		const darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+		const isOpen = () => narrow.matches ? html.classList.contains('cleanx-nav-open') : html.dataset.cleanxSidebar !== 'closed';
+		const sync = () => button.setAttribute('aria-expanded', isOpen() ? 'true' : 'false');
 
-		/* A browser only remembers a scheme picked with the top-bar switch
-		 * (light or dark). Otherwise the router's setting (System → CleanX
-		 * Theme) applies, so changing it there takes effect everywhere. Older
-		 * versions stored the router's setting on every page load, which made
-		 * later changes to it look ignored; such a stored "auto" is ignored. */
-		const picked = () => { const v = this.storageGet(themeKey); return v === 'light' || v === 'dark' ? v : null; };
-		const applyTheme = (mode) => {
-			const dark = mode === 'dark' || (mode !== 'light' && !!darkQuery && darkQuery.matches);
-			html.dataset.cleanxTheme = dark ? 'dark' : 'light';
-			html.dataset.cleanxThemeChoice = mode;
+		/* narrow windows: a drawer over the page; wide ones: fold the sidebar */
+		const drawer = (open) => {
+			if (open === html.classList.contains('cleanx-nav-open')) return;
+			html.classList.toggle('cleanx-nav-open', open);
+			sync();
+			if (open) sidebar.querySelector('#topmenu .active > a, #topmenu a')?.focus({ preventScroll: true });
+			else button.focus({ preventScroll: true });
 		};
 
-		applyTheme(picked() || html.dataset.cleanxMode || 'auto');
+		button.addEventListener('click', () => {
+			if (narrow.matches) { drawer(!isOpen()); return; }
+			const closed = isOpen();
+			if (closed) html.dataset.cleanxSidebar = 'closed';
+			else delete html.dataset.cleanxSidebar;
+			store.set('localStorage', 'cleanx.sidebar', closed ? 'closed' : 'open');
+			sync();
+		});
+		document.getElementById('cleanx-sidebar-close')?.addEventListener('click', () => drawer(false));
+		document.getElementById('cleanx-scrim')?.addEventListener('click', () => drawer(false));
+		document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') drawer(false); });
+		narrow.addEventListener?.('change', () => { html.classList.remove('cleanx-nav-open'); sync(); });
+		sync();
 
-		if (darkQuery && darkQuery.addEventListener) {
-			darkQuery.addEventListener('change', () => applyTheme(picked() || html.dataset.cleanxMode || 'auto'));
-		}
-
-		toggle?.addEventListener('click', () => {
-			const mode = html.dataset.cleanxTheme === 'dark' ? 'light' : 'dark';
-			this.storageSet(themeKey, mode);
-			applyTheme(mode);
+		/* sections fold open in place */
+		nav.addEventListener('click', (ev) => {
+			const link = ev.target.closest('li.has-sub > a');
+			if (!link || link.closest('.cleanx-submenu') || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+			ev.preventDefault();
+			const open = link.parentNode.classList.toggle('open');
+			link.setAttribute('aria-expanded', open ? 'true' : 'false');
 		});
 
-		const setDrawer = (open) => {
-			if (!mobileDrawer || !mobileBtn) return;
-			mobileDrawer.classList.toggle('open', open);
-			mobileDrawer.setAttribute('aria-hidden', open ? 'false' : 'true');
-			mobileBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-			document.body.style.overflow = open ? 'hidden' : '';
-		};
-
-		mobileBtn?.addEventListener('click', () => setDrawer(!mobileDrawer?.classList.contains('open')));
-		mobileClose?.addEventListener('click', () => setDrawer(false));
-		mobileDrawer?.addEventListener('click', (ev) => { if (ev.target === mobileDrawer) setDrawer(false); });
-		document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') setDrawer(false); });
-	},
-
-
-	enhanceLuciContent() {
-		const main = document.getElementById('maincontent') || document.body;
-		const positiveWords = /^(install|update|upgrade|save|apply|add|upload|generate|download|flash|configure|start|enable|connect|scan|submit|ok)$/i;
-		const dangerWords = /^(delete|remove|reset|reboot|stop|disable|discard|erase|terminate|kill)$/i;
-		const neutralWords = /^(clear|refresh|reload|view|edit|restart|restore|backup|browse|choose)$/i;
-
-		const enhance = () => {
-			if (!main) return;
-
-			const page = String(document.body.dataset.page || location.pathname || '').toLowerCase();
-			const isStatusLike = /status-overview|status\/overview|admin-status-overview|realtime|load|bandwidth|connections/.test(page);
-
-			/* Conservative table handling: do not wrap status/live widgets or native
-			 * LuCI structures that rely on their own JS and inline layout. */
-			main.querySelectorAll('table').forEach((table) => {
-				if (table.closest('.cleanx-dashboard, #modal_overlay, .ifacebox, .cleanx-port-grid')) return;
-
-				const hasLiveGraph = !!table.querySelector('canvas, .cbi-progressbar, .progress');
-				const shouldStayNative = isStatusLike && hasLiveGraph;
-
-				if (shouldStayNative) {
-					const wrap = table.closest('.cleanx-table-wrap');
-					if (wrap && wrap.parentNode) {
-						wrap.parentNode.insertBefore(table, wrap);
-						if (!wrap.childElementCount) wrap.remove();
-					}
-					table.classList.add('cleanx-status-widget');
-					return;
-				}
-
-				if (table.closest('.cleanx-table-wrap')) return;
-				const wrap = document.createElement('div');
-				wrap.className = 'cleanx-table-wrap';
-				table.parentNode.insertBefore(wrap, table);
-				wrap.appendChild(table);
-			});
-
-			this.fixPortStatusCards(main);
-
-			/* Only buttons not seen before: this pass runs after every DOM change,
-			 * and pages like Software list thousands of rows. */
-			main.querySelectorAll(':is(button, input[type="submit"], input[type="button"], input[type="reset"], a.cbi-button, .cbi-button, a.btn, .btn):not(.cleanx-enhanced-button)').forEach((btn) => {
-				if (btn.classList && btn.classList.contains('cbi-dropdown')) return;
-				/* Network Map device and icon tiles are styled by the map itself;
-				 * device names must not turn them into "danger"/"save" buttons */
-				if (btn.closest('.cx-nm') || btn.classList.contains('cx-nm-pick')) return;
-				btn.classList.add('cleanx-enhanced-button');
-
-				const text = String(btn.textContent || btn.value || btn.getAttribute('aria-label') || '').trim().toLowerCase().replace(/\.+$/g, '');
-				const name = String(btn.getAttribute('name') || '').toLowerCase();
-				const cls = String(btn.className || '').toLowerCase();
-				const key = text || name;
-
-				if (dangerWords.test(key) || /remove|reset|negative|danger/.test(name + ' ' + cls))
-					btn.classList.add('cleanx-action-danger');
-				else if (positiveWords.test(key) || /save|apply|positive|action|add|install|update|upload/.test(name + ' ' + cls))
-					btn.classList.add('cleanx-action-positive');
-				else if (neutralWords.test(key))
-					btn.classList.add('cleanx-action-neutral');
-
-				if (!btn.getAttribute('title') && (btn.textContent || btn.value))
-					btn.setAttribute('title', String(btn.textContent || btn.value).trim());
-			});
-
-		};
-
-		this.addPass('luci content', enhance);
-	},
-
-
-	fixPortStatusCards(main) {
-		const page = String(document.body.dataset.page || location.pathname || '').toLowerCase();
-		if (!/status|overview/.test(page)) return;
-
-		const markGrid = (grid) => {
-			if (!grid || grid.classList.contains('cleanx-port-grid')) return;
-			grid.classList.add('cleanx-port-grid');
-			try {
-				grid.style.setProperty('display', 'grid', 'important');
-				grid.style.setProperty('grid-template-columns', 'repeat(auto-fit, minmax(230px, 1fr))', 'important');
-				grid.style.setProperty('gap', '16px', 'important');
-				grid.style.setProperty('width', '100%', 'important');
-				grid.style.setProperty('max-width', '100%', 'important');
-			} catch (_) {}
-		};
-
-		main.querySelectorAll('div[style*="minmax(70px"], div[style*="max-width:100px"], div[style*="min-width:70px"]').forEach((node) => {
-			if (node.querySelector('.ifacebox')) markGrid(node);
-		});
-
-		main.querySelectorAll('.ifacebox').forEach((box) => {
-			/* Inline sizing only needs writing once per box; LuCI replaces the
-			 * nodes when it refreshes, so new boxes are picked up again. */
-			if (!box.classList.contains('cleanx-port-card')) {
-				box.classList.add('cleanx-port-card');
-				markGrid(box.parentElement);
-
-				try {
-					box.style.setProperty('width', '100%', 'important');
-					box.style.setProperty('min-width', '0', 'important');
-					box.style.setProperty('max-width', 'none', 'important');
-					box.style.setProperty('margin', '0', 'important');
-				} catch (_) {}
-			}
-
-			box.querySelectorAll('.cbi-tooltip-container > .cbi-tooltip').forEach((tip) => {
-				if (tip.getAttribute('aria-hidden') === 'true') return;
-				tip.setAttribute('aria-hidden', 'true');
-				try {
-					tip.style.setProperty('display', 'none', 'important');
-					tip.style.setProperty('position', 'absolute', 'important');
-				} catch (_) {}
-			});
-
-			box.querySelectorAll('.ifacebox-body br').forEach((br) => {
-				br.dataset.cleanxHidden = '1';
-			});
+		toggle.addEventListener('click', () => {
+			store.set('localStorage', 'cleanx.theme', html.dataset.cleanxTheme === 'dark' ? 'light' : 'dark');
+			const still = html.dataset.cleanxAnimations === 'off' || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+			if (document.startViewTransition && !still) document.startViewTransition(window.cleanxApplyTheme);
+			else window.cleanxApplyTheme();
 		});
 	},
 
-	patchChangeIndicator() {
-		const original = ui.changes?.setIndicator;
-		if (!original) return;
-		ui.changes.setIndicator = function(n) {
-			original.call(this, n);
-			document.documentElement.dataset.cleanxChanges = n || 0;
+	/* Tables wider than their card, and any with buttons or many columns on a
+	 * phone, get the stacked layout (cx-stack). A ResizeObserver runs after
+	 * the browser's own layout and before it paints: reading widths here costs
+	 * nothing extra and nobody sees the table in the wrong shape. */
+	fitTables() {
+		const view = document.getElementById('view');
+		if (!window.ResizeObserver || !view) return;
+		const phone = window.matchMedia('(max-width: 700px)');
+
+		const fit = (table) => {
+			const box = table.parentElement;
+			if (!box?.clientWidth || table.closest('.cbi-dropdown')) return;
+			const pad = getComputedStyle(box);
+			const room = box.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight);
+			const shaped = table.classList.contains('cx-stack') || table.classList.contains('cx-scroll');
+			/* once stacked, its natural width is only known from before */
+			if (shaped && table._cleanxRoom === room) return;
+			const need = shaped ? table._cleanxNeed : table.offsetWidth;
+			const wide = need > room + 1;
+			const small = phone.matches && !!table.querySelector('.td.cbi-section-actions, .th:nth-child(4)');
+			if (!shaped) table._cleanxNeed = need;
+			table._cleanxRoom = room;
+			/* stacked cells need their titles, unless there are none to lose */
+			const stackable = !!table.querySelector('.td[data-title], .td.cbi-section-actions') || !table.querySelector('.th');
+			table.classList.toggle('cx-stack', (wide || small) && stackable);
+			table.classList.toggle('cx-scroll', wide && !stackable);
 		};
+		const observer = new ResizeObserver((entries) => entries.forEach((e) => e.target.querySelectorAll('.table').forEach(fit)));
+		observer.observe(view);
+		/* LuCI keeps one dialog element for the whole page */
+		const dialog = document.querySelector('#modal_overlay > .modal');
+		if (dialog) observer.observe(dialog);
 	},
 
 	startClock() {
@@ -329,571 +130,20 @@ return baseclass.extend({
 		const tick = () => {
 			const now = new Date();
 			el.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-			/* Wake up right after the next minute boundary instead of polling. */
+			/* wake up right after the next minute starts instead of polling */
 			setTimeout(tick, 60500 - (now.getSeconds() * 1000 + now.getMilliseconds()));
 		};
 		tick();
 	},
 
-	startProgress() {
-		const bar = document.getElementById('cleanx-scroll-progress');
-		if (!bar) return;
-		let queued = false;
-		const update = () => {
-			queued = false;
-			const top = document.documentElement.scrollTop || document.body.scrollTop;
-			const height = document.documentElement.scrollHeight - window.innerHeight;
-			bar.style.width = (height > 0 ? Math.min(100, Math.max(0, top / height * 100)) : 0) + '%';
-		};
-		/* Reading scrollHeight forces layout, so do it at most once per frame. */
-		const schedule = () => {
-			if (queued) return;
-			queued = true;
-			window.requestAnimationFrame(update);
-		};
-		window.addEventListener('scroll', schedule, { passive: true });
-		window.addEventListener('resize', schedule, { passive: true });
-		update();
-	},
-
-	removeLoader() {
-		const hide = () => document.getElementById('cleanx-page-loader')?.classList.add('cleanx-hidden');
-		if (document.readyState === 'interactive' || document.readyState === 'complete') hide();
-		/* The failsafe listeners only need registering once per page. */
-		if (this.loaderFailsafeBound) return;
-		this.loaderFailsafeBound = true;
-		document.addEventListener('DOMContentLoaded', hide, { once: true });
-		window.addEventListener('load', hide, { once: true });
-		window.addEventListener('error', hide, { once: true });
-		window.addEventListener('unhandledrejection', hide, { once: true });
-		setTimeout(hide, 250);
-		setTimeout(hide, 1200);
-		setTimeout(hide, 3000);
-	},
-
-	bindRipples() {
-		document.addEventListener('click', (ev) => {
-			const target = ev.target.closest('button, input[type="submit"], input[type="button"], input[type="reset"], .btn, .cbi-button, [role="button"], .cleanx-main-nav a, .cleanx-mode-menu a');
-			if (!target) return;
-
-			const page = String(document.body.dataset.page || '').toLowerCase();
-			if (target.closest('#maincontent, #modal_overlay')) return;
-			if (/package-manager|software|opkg|flash|backup/.test(page)) return;
-
-			/* Input elements cannot safely contain ripple child nodes. Do not risk breaking LuCI submit/upload actions. */
-			if (target.tagName === 'INPUT') return;
-
-			const cs = getComputedStyle(target);
-			if (cs.position === 'static') target.style.position = 'relative';
-			target.style.overflow = 'hidden';
-			const rect = target.getBoundingClientRect();
-			const size = Math.max(rect.width, rect.height);
-			const ripple = document.createElement('span');
-			ripple.className = 'cleanx-ripple';
-			ripple.style.width = ripple.style.height = size + 'px';
-			ripple.style.left = (ev.clientX - rect.left - size / 2) + 'px';
-			ripple.style.top = (ev.clientY - rect.top - size / 2) + 'px';
-			target.appendChild(ripple);
-			setTimeout(() => ripple.remove(), 560);
-		});
-	},
-
-
-	bindButtonFeedback() {
-		document.addEventListener('click', (ev) => {
-			const btn = ev.target.closest('button, input[type="submit"], input[type="button"], a.cbi-button, .cbi-button, .btn');
-			if (!btn || btn.disabled || btn.classList.contains('cleanx-click-busy')) return;
-
-			/* Package manager, flash/backup and modal actions depend on native LuCI
-			 * event handlers. Avoid adding decorative state to them. */
-			if (btn.closest('#maincontent, #modal_overlay')) return;
-			if (/package-manager|software|opkg|flash|backup/.test(String(document.body.dataset.page || ''))) return;
-
-			const type = (btn.getAttribute('type') || '').toLowerCase();
-			const text = String(btn.textContent || btn.value || '').trim().toLowerCase();
-			if (type === 'button' && !/update|install|upload|save|apply|flash|generate/.test(text)) return;
-			btn.classList.add('cleanx-click-busy');
-			setTimeout(() => btn.classList.remove('cleanx-click-busy'), 1300);
-		}, true);
-	},
-
-
-
-
-	splitDiagnosticDropdownActions() {
-		/* Diagnostics renders IPv4/IPv6 actions as a compact LuCI dropdown. For
-		 * usability, expose those IPv4/IPv6 actions as real separate buttons while
-		 * leaving the original LuCI control in the DOM so its event handlers remain
-		 * available. This only touches action dropdowns containing IPv4/IPv6 labels. */
-		const split = () => {
-			const main = document.getElementById('maincontent') || document.body;
-			if (!main) return;
-
-			main.querySelectorAll('.cbi-dropdown.cbi-button, button.cbi-dropdown, .btn.cbi-dropdown').forEach((drop) => {
-				if (drop.dataset.cleanxSplit === '1') return;
-				if (drop.closest('.cbi-page-actions, #applyrevert, #cbi_apply_status, #cbi_apply_footer, .uci-change-actions')) return;
-				if (drop.matches('[multiple]') || drop.closest('.cbi-value')) return;
-
-				const items = Array.from(drop.querySelectorAll(':scope > ul > li'));
-				const labels = items.map((item) => String(item.textContent || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
-				if (labels.length < 2 || labels.length > 4) return;
-				if (!labels.every((label) => /\bIPv[46]\b/i.test(label))) return;
-
-				const group = document.createElement('span');
-				group.className = 'cleanx-split-actions';
-				group.setAttribute('role', 'group');
-				group.setAttribute('aria-label', labels.join(' / '));
-
-				items.forEach((item, index) => {
-					const label = labels[index];
-					const btn = document.createElement('button');
-					btn.type = 'button';
-					btn.className = 'cbi-button cbi-button-action cleanx-split-action' + (/IPv6/i.test(label) ? ' cleanx-split-ipv6' : ' cleanx-split-ipv4');
-					btn.textContent = label.replace(/^IPv4\s+/i, 'IPv4 ').replace(/^IPv6\s+/i, 'IPv6 ');
-					btn.title = label;
-					btn.addEventListener('click', (ev) => {
-						ev.preventDefault();
-						ev.stopPropagation();
-						try {
-							item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-							item.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-							item.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-							window.setTimeout(() => drop.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window })), 0);
-						}
-						catch (_) {
-							try { item.click(); window.setTimeout(() => drop.click(), 0); } catch (__) {}
-						}
-					});
-					group.appendChild(btn);
-				});
-
-				drop.classList.add('cleanx-native-split-source');
-				drop.dataset.cleanxSplit = '1';
-				drop.insertAdjacentElement('beforebegin', group);
-			});
-		};
-
-		this.addPass('diagnostics actions', split);
-	},
-
-
-	installToast() {
-		window.cleanxToast = (message, type = 'info', duration = 3500) => {
-			let stack = document.querySelector('.cleanx-toast-stack');
-			if (!stack) {
-				stack = document.createElement('div');
-				stack.className = 'cleanx-toast-stack';
-				document.body.appendChild(stack);
-			}
-			const toast = document.createElement('div');
-			toast.className = 'cleanx-toast ' + type;
-			toast.textContent = message;
-			stack.appendChild(toast);
-			setTimeout(() => {
-				toast.style.opacity = '0';
-				toast.style.transform = 'translateY(10px) scale(.98)';
-				setTimeout(() => toast.remove(), 220);
-			}, duration);
-		};
-	},
-
-
-	fixModalAndShellDetails() {
-		const mark = () => {
-			const menu = document.getElementById('cleanx-mobile-menu');
-			if (menu && !menu.getAttribute('title')) menu.setAttribute('title', 'Open menu');
-
-			document.querySelectorAll('#modal_overlay .modal').forEach((modal) => {
-				modal.classList.add('cleanx-modal-ready');
-
-				/* LuCI package manager dependency dialogs contain nested UL/LI trees
-				 * with state buttons. Keep native nodes and handlers intact, but wrap
-				 * plain text so CSS can align package names and state pills cleanly. */
-				modal.querySelectorAll('button, .cbi-button, input[type="button"], input[type="submit"]').forEach((btn) => {
-					btn.classList.add('cleanx-modal-button');
-					const label = String(btn.textContent || btn.value || '').trim().toLowerCase();
-					if (/installed|not available|missing|available/.test(label))
-						btn.classList.add('cleanx-package-state');
-				});
-
-				modal.querySelectorAll('ul').forEach((ul) => {
-					ul.classList.add('cleanx-modal-list');
-					if (ul.textContent && /dependencies|installed|not available|required dependency|package/i.test(ul.textContent))
-						ul.classList.add('cleanx-dependency-tree');
-					if (ul.querySelector('.cleanx-package-state'))
-						ul.classList.add('cleanx-dependency-tree');
-				});
-
-				modal.querySelectorAll('li').forEach((li) => {
-					if (!li.querySelector('button, .cbi-button, input[type="button"], input[type="submit"], .cleanx-package-state')) return;
-					li.classList.add('cleanx-dependency-row');
-
-					if (li.querySelector(':scope > .cleanx-dependency-label')) return;
-
-					const label = document.createElement('span');
-					label.className = 'cleanx-dependency-label';
-					let moved = false;
-
-					Array.from(li.childNodes).forEach((node) => {
-						if (node.nodeType === Node.TEXT_NODE && node.textContent.trim()) {
-							label.appendChild(node);
-							moved = true;
-						}
-						else if (node.nodeType === Node.ELEMENT_NODE) {
-							const el = node;
-							if (el.matches('button, .cbi-button, input[type="button"], input[type="submit"], ul, ol')) return;
-							if (el.classList && el.classList.contains('cleanx-dependency-label')) return;
-							label.appendChild(el);
-							moved = true;
-						}
-					});
-
-					if (moved) li.insertBefore(label, li.firstChild);
-				});
-			});
-		};
-
-		this.addPass('modal details', mark);
-	},
-
-
-	polishDnsAndActionControls() {
-		const mark = () => {
-			const main = document.getElementById('maincontent') || document.body;
-			if (!main) return;
-
-			/* DNS/DHCP option lists can contain many CBI.MultiValue, NetworkSelect
-			 * and IPSelect entries. Mark them for compact grid styling while leaving
-			 * native LuCI dropdown events and inputs untouched. */
-			main.querySelectorAll('.cbi-value[data-widget="CBI.MultiValue"], .cbi-value[data-widget="CBI.NetworkSelect"], .cbi-value[data-widget="CBI.IPSelect"]').forEach((value) => {
-				value.classList.add('cleanx-dense-choice-value');
-				const name = String(value.dataset.name || value.id || '').toLowerCase();
-				if (/cache_rr|cache.*rr/.test(name)) value.classList.add('cleanx-cache-rr-value');
-				if (/interface|listen|notinterface|address/.test(name)) value.classList.add('cleanx-network-choice-value');
-
-				value.querySelectorAll('.cbi-dropdown').forEach((drop) => {
-					drop.classList.add('cleanx-choice-grid');
-					if (value.classList.contains('cleanx-cache-rr-value')) drop.classList.add('cleanx-cache-rr-grid');
-					if (value.classList.contains('cleanx-network-choice-value')) drop.classList.add('cleanx-network-select-grid');
-					drop.querySelectorAll(':scope > ul > li').forEach((item) => item.classList.add('cleanx-choice-option'));
-				});
-			});
-
-			/* Keep LuCI's apply bar compact. Some builds render Save & Apply with
-			 * nested dropdown text; these classes allow CSS to prevent huge wrapped
-			 * buttons without changing submit handlers. */
-			main.querySelectorAll('.cbi-page-actions, #applyrevert, #cbi_apply_status, #cbi_apply_footer, .uci-change-actions').forEach((bar) => {
-				bar.classList.add('cleanx-compact-actions');
-				bar.querySelectorAll('button, .cbi-button, input[type="submit"], input[type="button"], input[type="reset"]').forEach((btn) => {
-					if (btn.classList && btn.classList.contains('cbi-dropdown')) return;
-					btn.classList.add('cleanx-compact-action-button');
-					const raw = String(btn.textContent || btn.value || '').replace(/\s+/g, ' ').trim();
-					if (raw.length > 28) btn.setAttribute('title', raw);
-				});
-			});
-
-			main.querySelectorAll('.cbi-progressbar, .progress').forEach((bar) => bar.classList.add('cleanx-readable-progress'));
-		};
-
-		this.addPass('dns controls', mark);
-	},
-
-
-	stabiliseNativeLuciControls() {
-		/* Keep LuCI controls native: no click handlers on checkbox/dropdown rows
-		 * or tabs, because LuCI already owns those events (tab panes are switched
-		 * by LuCI and shown/hidden purely by CSS). CleanX only marks the page type
-		 * and native choice inputs for styling. */
-		const markPage = () => {
-			const page = String(document.body.dataset.page || location.pathname || '').toLowerCase();
-			document.body.classList.toggle('cleanx-page-dnsdhcp', /dhcp|dns/.test(page));
-			document.body.classList.toggle('cleanx-page-leds', /led/.test(page));
-			document.body.classList.toggle('cleanx-page-startup', /startup|init/.test(page));
-			document.body.classList.toggle('cleanx-page-graphs', /realtime|load|channel_analysis|channel/.test(page));
-			document.body.classList.toggle('cleanx-page-processes', /processes/.test(page));
-			document.body.classList.toggle('cleanx-page-package', /package-manager|software|opkg/.test(page));
-			document.body.classList.toggle('cleanx-page-networktables', /network|interfaces|wireless|dhcp|dns|routes|routing|firewall/.test(page));
-		};
-
-		const markInputsOnly = () => {
-			document.querySelectorAll('#modal_overlay input[type="checkbox"], #modal_overlay input[type="radio"], .cleanx-content input[type="checkbox"], .cleanx-content input[type="radio"]').forEach((input) => {
-				input.classList.add('cleanx-native-choice-input');
-			});
-		};
-
-		/* The page path never changes after load, so classify the page once. */
-		markPage();
-		this.addPass('native controls', markInputsOnly);
-	},
-
-
-	splitApplyDropdown() {
-		/* LuCI renders Save & Apply as a dropdown button with additional choices such
-		 * as "Apply unchecked". CleanX exposes this as a clean primary button plus a
-		 * separate More button, while keeping the original LuCI dropdown in the DOM so
-		 * the native event handlers still run. */
-		const normalise = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-		const clickNativeItem = (drop, item) => {
-			try {
-				if (item) {
-					const value = item.getAttribute('data-value');
-					const hidden = drop.querySelector('input[type="hidden"]');
-					if (hidden && value != null) {
-						hidden.value = value;
-						hidden.dispatchEvent(new Event('change', { bubbles: true }));
-					}
-					['mousedown', 'mouseup', 'click'].forEach((type) => {
-						item.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
-					});
-					drop.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-				}
-				else {
-					drop.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-				}
-			}
-			catch (_) {
-				try { item ? item.click() : drop.click(); } catch (__) {}
-			}
-		};
-
-		const build = () => {
-			const main = document.getElementById('maincontent') || document.body;
-			if (!main) return;
-
-			main.querySelectorAll('.cbi-page-actions .cbi-dropdown.cbi-button-apply, #applyrevert .cbi-dropdown.cbi-button-apply, #cbi_apply_status .cbi-dropdown.cbi-button-apply, #cbi_apply_footer .cbi-dropdown.cbi-button-apply, .uci-change-actions .cbi-dropdown.cbi-button-apply').forEach((drop) => {
-				if (drop.dataset.cleanxApplySplit === '1' || drop.closest('.cleanx-apply-group')) return;
-				const items = Array.from(drop.querySelectorAll(':scope > ul > li')).filter((li) => normalise(li.textContent));
-				if (!items.length) return;
-
-				const selected = items.find((li) => li.hasAttribute('selected') || li.getAttribute('display') === '0') || items[0];
-				const group = document.createElement('span');
-				group.className = 'cleanx-apply-group';
-
-				const mainBtn = document.createElement('button');
-				mainBtn.type = 'button';
-				mainBtn.className = 'cleanx-apply-main';
-				mainBtn.textContent = 'Save & Apply';
-				mainBtn.title = normalise(selected.textContent) || 'Save & Apply';
-				mainBtn.addEventListener('click', (ev) => {
-					ev.preventDefault();
-					ev.stopPropagation();
-					clickNativeItem(drop, selected);
-				});
-
-				const moreBtn = document.createElement('button');
-				moreBtn.type = 'button';
-				moreBtn.className = 'cleanx-apply-more';
-				moreBtn.textContent = '⋯';
-				moreBtn.title = 'More apply options';
-
-				const menu = document.createElement('span');
-				menu.className = 'cleanx-apply-menu';
-				items.forEach((item) => {
-					const opt = document.createElement('button');
-					opt.type = 'button';
-					opt.textContent = normalise(item.textContent);
-					opt.title = opt.textContent;
-					opt.addEventListener('click', (ev) => {
-						ev.preventDefault();
-						ev.stopPropagation();
-						menu.classList.remove('open');
-						clickNativeItem(drop, item);
-					});
-					menu.appendChild(opt);
-				});
-
-				moreBtn.addEventListener('click', (ev) => {
-					ev.preventDefault();
-					ev.stopPropagation();
-					menu.classList.toggle('open');
-				});
-
-				drop.classList.add('cleanx-native-apply-source');
-				drop.dataset.cleanxApplySplit = '1';
-				group.appendChild(mainBtn);
-				group.appendChild(moreBtn);
-				group.appendChild(menu);
-				drop.insertAdjacentElement('beforebegin', group);
-			});
-		};
-
-		this.addPass('apply dropdown', build);
-		document.addEventListener('click', (ev) => {
-			if (ev.target.closest('.cleanx-apply-group')) return;
-			document.querySelectorAll('.cleanx-apply-menu.open').forEach((menu) => menu.classList.remove('open'));
-		});
-	},
-
-
-	classifyLuciTables() {
-		/* Classify LuCI tables by visible header text so CSS can give each table
-		 * stable readable column widths without altering LuCI's native handlers. */
-		const slug = (value) => String(value || '')
-			.toLowerCase()
-			.replace(/\(.+?\)/g, '')
-			.replace(/[^a-z0-9]+/g, '-')
-			.replace(/^-+|-+$/g, '') || 'col';
-		const text = (node) => String(node && node.textContent || '').replace(/\s+/g, ' ').trim();
-		const headersOf = (table) => Array.from(table.querySelectorAll('tr:first-child th, thead th'))
-			.map((th) => text(th)).filter(Boolean);
-		const headerRowOf = (table) => table.querySelector('thead tr, tr:first-child');
-		const visibleRowsOf = (table) => Array.from(table.querySelectorAll('tr'))
-			.filter((row) => row !== headerRowOf(table) || !row.querySelector('th'));
-		const clearTypeClasses = (table) => {
-			Array.from(table.classList).forEach((cls) => {
-				if (/^cleanx-table-/.test(cls) && cls !== 'cleanx-table-wrap') table.classList.remove(cls);
-			});
-		};
-		const classify = () => {
-			const page = String(document.body.dataset.page || location.pathname || '').toLowerCase();
-			document.querySelectorAll('#maincontent table').forEach((table) => {
-				if (table.closest('#modal_overlay, .cleanx-dashboard, .ifacebox, .cleanx-port-grid')) return;
-				const headers = headersOf(table);
-				const joined = headers.join(' | ').toLowerCase();
-				const rows = Array.from(table.querySelectorAll('tr'));
-				const sample = text(table).toLowerCase();
-				const isNetworkInterfacesPage = /admin-network-network|\/network\/network|interfaces/.test(page);
-				const isNetworkDevicesTable = isNetworkInterfacesPage && (
-					(/\bdevice\b/.test(joined) && /\btype\b/.test(joined) && /mac address/.test(joined) && /\bmtu\b/.test(joined)) ||
-					(/configure|unconfigure/.test(sample) && /mac address|mtu|bridge device|network device/.test(sample) && /\btype\b/.test(joined))
-				);
-
-				/* OpenWrt interface overview tables often have no TH row. Keep the
-				 * native card-like layout. Do not add data labels here because that was
-				 * what made the previously-good Interfaces box look misaligned. */
-				if (!headers.length && isNetworkInterfacesPage && rows.some((row) => row.children.length === 3) && /protocol:|device:|connected:|mac:/.test(sample)) {
-					clearTypeClasses(table);
-					table.classList.add('cleanx-data-table', 'cleanx-technical-table', 'cleanx-table-interface-summary');
-					rows.forEach((row) => {
-						Array.from(row.children).forEach((cell, index) => {
-							const header = index === 0 ? 'Interface' : (index === 1 ? 'Status' : 'Actions');
-							cell.classList.add('cleanx-col-' + slug(header));
-							cell.removeAttribute('data-cleanx-title');
-							if (index === 2 || cell.classList.contains('cbi-section-actions')) cell.classList.add('cleanx-col-actions');
-						});
-					});
-					return;
-				}
-
-				if (!headers.length && !/processes|startup|load|realtime|channel/.test(page)) return;
-
-				clearTypeClasses(table);
-				table.classList.add('cleanx-data-table', 'cleanx-technical-table');
-				/* Keep detection narrow. A broad /network/ page match previously caused
-				 * Firewall Zones to be treated as Interfaces because both live under the
-				 * Network menu. Header text wins first, page path is only a fallback. */
-				if (/firewall-zones/.test(page) && (/zone|input|output|masquerading|forward/.test(joined) || /zone-forwards/.test(sample))) {
-					table.classList.add('cleanx-table-firewall', 'cleanx-table-firewall-zones');
-					const headRow = table.querySelector('thead tr, tr:first-child');
-					if (headRow && headRow.querySelector('th')) headRow.classList.add('cleanx-zone-header-row');
-				}
-				else if (isNetworkDevicesTable) table.classList.add('cleanx-table-devices');
-				else if (/package name|version|size/.test(joined) || /package-manager|software|opkg/.test(page)) table.classList.add('cleanx-table-software');
-				else if (/pid|owner|command|cpu usage|memory usage/.test(joined) || /processes/.test(page)) table.classList.add('cleanx-table-processes');
-				else if (/start priority|initscript/.test(joined) || /startup|init/.test(page)) table.classList.add('cleanx-table-startup');
-				else if (/led name|trigger|interval|default state/.test(joined) || /leds/.test(page)) table.classList.add('cleanx-table-led');
-				else if (/zone|match|action|enable|input|output|masquerading|forward/.test(joined) || /firewall|rules|zones/.test(page)) table.classList.add('cleanx-table-firewall');
-				else if (/hostname|mac addresses|lease time|duid|iaid|remaining time|active dhcp/.test(joined) || /dhcp/.test(page)) table.classList.add('cleanx-table-dhcp');
-				else if (/dns/.test(page)) table.classList.add('cleanx-table-dns');
-				else if (/ssid|bssid|signal|noise|rx rate|tx rate|wireless|radio/.test(joined) || /wireless/.test(page)) table.classList.add('cleanx-table-wireless');
-				else if (/device|target|gateway|source|metric|protocol|neighbour|neighbor|priority|rule/.test(joined) || /routes|routing/.test(page)) table.classList.add('cleanx-table-routing');
-				else if (/mac address|mtu|interface|type|rx|tx/.test(joined) || (/device/.test(joined) && /type|mtu|mac/.test(joined)) || isNetworkInterfacesPage) table.classList.add('cleanx-table-interfaces');
-
-				if (!rows.length || !headers.length) return;
-				rows.forEach((row) => {
-					Array.from(row.children).forEach((cell, index) => {
-						const header = headers[index] || (cell.classList && cell.classList.contains('cbi-section-actions') ? 'Actions' : '');
-						if (header) {
-							cell.classList.add('cleanx-col-' + slug(header));
-							cell.setAttribute('data-cleanx-title', header);
-						}
-						if (cell.classList && cell.classList.contains('cbi-section-actions')) cell.classList.add('cleanx-col-actions');
-					});
-				});
-
-				/* Some LuCI rows place action buttons in a final TD without header text. */
-				Array.from(table.querySelectorAll('tr')).forEach((row) => {
-					const cells = Array.from(row.children);
-					const last = cells[cells.length - 1];
-					if (last && last.querySelector('button, .cbi-button, a.btn, input[type="button"], input[type="submit"]')) {
-						last.classList.add('cleanx-col-actions');
-						if (!last.getAttribute('data-cleanx-title')) last.setAttribute('data-cleanx-title', 'Actions');
-					}
-				});
-
-				/* v0.6.0: for the two remaining alignment-problem tables, each cell
-				 * carries its own small label. This avoids relying on a single header
-				 * line that visually drifts away from the row values. */
-				const isFirewallRulesPage = /admin-network-firewall-rules|firewall-rules/.test(page);
-				const useCellLabels = table.classList.contains('cleanx-table-devices') ||
-					(isFirewallRulesPage && table.classList.contains('cleanx-table-firewall')) ||
-					(isFirewallRulesPage && table.classList.contains('cbi-section-table'));
-				if (useCellLabels) {
-					table.classList.add('cleanx-cell-label-table');
-					const headerRow = headerRowOf(table);
-					if (headerRow && headerRow.querySelector('th')) headerRow.classList.add('cleanx-inline-cell-label-header');
-					const maxCells = Math.max(headers.length, ...Array.from(table.querySelectorAll('tr')).map((row) => row.children.length));
-					const titles = headers.slice(0, maxCells);
-					while (titles.length < maxCells) titles.push(titles.length === maxCells - 1 ? 'Actions' : '');
-					Array.from(table.querySelectorAll('tr')).forEach((row) => {
-						if (row === headerRow && row.querySelector('th')) return;
-						Array.from(row.children).forEach((cell, index) => {
-							let title = titles[index] || '';
-							if (!title && (cell.classList.contains('cbi-section-actions') || cell.querySelector('button, .cbi-button, a.btn'))) title = 'Actions';
-							if (title) cell.setAttribute('data-cleanx-title', title);
-						});
-					});
-				}
-			});
-		};
-		this.addPass('table classifier', classify);
-	},
-
-	cleanupInterfaceDeviceTooltips() {
-		/* Focused v0.6.0 recovery: Network > Interfaces/Devices only.
-		 * LuCI stores detailed device data in .cbi-tooltip spans beside the small
-		 * interface icons. In CleanX tables these tooltip payloads look like broken
-		 * grey boxes over the table. Remove only those payload spans while keeping
-		 * the visible icon/name and all real buttons/handlers untouched. */
-		const run = () => {
-			const page = String(document.body.dataset.page || location.pathname || '').toLowerCase();
-			if (!/admin-network-network|\/network\/network|interfaces/.test(page)) return;
-			const root = document.getElementById('maincontent') || document;
-			root.querySelectorAll('table.cleanx-table-devices .cbi-tooltip, table.cleanx-table-interface-summary .cbi-tooltip').forEach((node) => node.remove());
-		};
-		this.addPass('interfaces device tooltip cleanup', run);
-	},
-
-
 	render(tree) {
-		this.renderModeMenu(tree);
-		if (L.env.dispatchpath.length >= 3) {
-			let node = tree;
-			let url = '';
-			for (let i = 0; i < 3 && node; i++) {
-				const segment = L.env.dispatchpath[i];
-				node = node.children?.[segment];
-				url += (url ? '/' : '') + segment;
-			}
-			if (node) this.renderTabMenu(node, url);
-		}
-	},
+		const path = L.env.dispatchpath;
 
-	renderModeMenu(tree) {
-		const modeMenu = document.getElementById('modemenu');
-		const children = ui.menu.getChildren(tree);
-		let activeChild = null;
-		if (!modeMenu) return;
-		modeMenu.innerHTML = '';
-		children.forEach((child, index) => {
-			const active = L.env.requestpath.length ? child.name === L.env.requestpath[0] : index === 0;
-			modeMenu.appendChild(E('li', { class: active ? 'active' : '' }, [ E('a', { href: L.url(child.name) }, [_(child.title)]) ]));
-			if (active) activeChild = child;
-		});
-		if (modeMenu.children.length > 1) modeMenu.style.display = '';
-		if (activeChild) {
-			this.renderMainMenu(activeChild, activeChild.name);
-			this.renderMobileMenu(activeChild, activeChild.name);
+		this.renderModeMenu(tree);
+		if (path.length >= 3) {
+			let node = tree;
+			for (let i = 0; i < 3 && node; i++) node = node.children?.[path[i]];
+			if (node) this.renderTabMenu(node, path.slice(0, 3).join('/'), 3);
 		}
 	},
 
@@ -902,70 +152,70 @@ return baseclass.extend({
 	 * CleanX leaves them out of its menu at every level; Status → Overview,
 	 * CleanX's Network Map and System → CleanX Theme cover them, and
 	 * header.ut forwards anyone who still lands on one. */
-	visibleChildren(tree) {
-		return ui.menu.getChildren(tree).filter((c) => !/^uniwrt(-|$)/.test(c.name));
+	visibleChildren(node) {
+		return ui.menu.getChildren(node).filter((c) => !/^uniwrt(-|$)/.test(c.name));
 	},
 
+	renderModeMenu(tree) {
+		const ul = document.getElementById('modemenu');
+		const children = ui.menu.getChildren(tree);
+		children.forEach((child, index) => {
+			const active = L.env.requestpath.length ? child.name === L.env.requestpath[0] : index === 0;
+			ul?.appendChild(E('li', { 'class': active ? 'active' : '' }, [ E('a', { 'href': L.url(child.name) }, [ _(child.title) ]) ]));
+			if (active) this.renderMainMenu(child, child.name);
+		});
+		if (ul && children.length > 1) ul.style.display = '';
+	},
+
+	/* Builds the menu without marking a page. header.ut keeps that markup for
+	 * the browser tab and draws it with the next page's first paint, so the
+	 * sidebar is there at once; the DOM is only replaced if it changed. */
 	renderMainMenu(tree, url) {
 		const top = document.getElementById('topmenu');
 		if (!top) return;
-		top.innerHTML = '';
-		this.visibleChildren(tree).forEach((child) => {
+
+		const title = (node) => E('span', { 'class': 'cleanx-nav-title' }, [ _(node.title) ]);
+		const next = E('ul', {}, this.visibleChildren(tree).map((child) => {
 			const sub = this.visibleChildren(child);
-			const active = L.env.dispatchpath[1] === child.name || L.env.dispatchpath[2] === child.name;
-			const link = E('a', { href: sub.length ? L.url(url, child.name, sub[0].name) : L.url(url, child.name) }, [
-				this.icon(child.name), E('span', { class: 'cleanx-nav-title' }, [_(child.title)]), sub.length ? E('span', { class: 'cleanx-nav-chevron' }, ['›']) : ''
+			const icon = E('span', { 'class': 'cleanx-nav-icon', 'aria-hidden': 'true' });
+			icon.innerHTML = '<svg viewBox="0 0 24 24">' + (ICONS[child.name] || ICONS.other) + '</svg>';
+
+			if (!sub.length)
+				return E('li', { 'data-path': url + '/' + child.name }, [ E('a', { 'href': L.url(url, child.name) }, [ icon, title(child) ]) ]);
+
+			return E('li', { 'class': 'has-sub', 'data-path': url + '/' + child.name }, [
+				E('a', { 'href': L.url(url, child.name, sub[0].name), 'role': 'button', 'aria-expanded': 'false' },
+					[ icon, title(child), E('span', { 'class': 'cleanx-nav-chevron', 'aria-hidden': 'true' }) ]),
+				E('div', { 'class': 'cleanx-submenu-wrap' }, [ E('ul', { 'class': 'cleanx-submenu' }, sub.map((item) =>
+					E('li', { 'data-path': url + '/' + child.name + '/' + item.name }, [ E('a', { 'href': L.url(url, child.name, item.name) }, [ title(item) ]) ])
+				)) ])
 			]);
-			const li = E('li', { class: active ? 'active' : '' }, [link]);
-			if (sub.length) {
-				const ul = E('ul', { class: 'cleanx-submenu' });
-				sub.forEach((item) => {
-					/* Match by position (category, then page). A plain "name appears
-					 * anywhere in the path" test marked System > Administration
-					 * ("admin") active on every page, since all paths start with admin/. */
-					const itemActive = L.env.dispatchpath[1] === child.name && L.env.dispatchpath[2] === item.name;
-					ul.appendChild(E('li', { class: itemActive ? 'active' : '' }, [
-						E('a', { href: L.url(url, child.name, item.name) }, [this.icon(item.name), E('span', { class: 'cleanx-nav-title' }, [_(item.title)])])
-					]));
-				});
-				li.appendChild(ul);
-			}
-			top.appendChild(li);
-		});
-		top.style.display = '';
+		}));
+
+		if (window.cleanxNavMarkup === next.innerHTML) return;
+		store.set('sessionStorage', 'cleanx.nav', JSON.stringify({ key: window.cleanxNavKey, html: next.innerHTML }));
+		top.replaceChildren(...next.children);
+		window.cleanxMarkNav(top, L.env.dispatchpath.join('/'));
 	},
 
-	renderMobileMenu(tree, url) {
-		const list = document.getElementById('cleanx-mobile-list');
-		if (!list) return;
-		list.innerHTML = '';
-		this.visibleChildren(tree).forEach((child) => {
-			const sub = this.visibleChildren(child);
-			const li = E('li', {}, [
-				E('a', { href: sub.length ? L.url(url, child.name, sub[0].name) : L.url(url, child.name) }, [this.icon(child.name), E('span', {}, [_(child.title)])])
-			]);
-			if (sub.length) {
-				const ul = E('ul', { class: 'cleanx-submenu' });
-				sub.forEach((item) => ul.appendChild(E('li', {}, [E('a', { href: L.url(url, child.name, item.name) }, [_(item.title)])])));
-				li.appendChild(ul);
-			}
-			list.appendChild(li);
-		});
-	},
-
-	renderTabMenu(tree, url, level = 0) {
+	renderTabMenu(tree, url, level) {
 		const container = document.getElementById('tabmenu');
 		const children = this.visibleChildren(tree);
-		let activeNode = null;
 		if (!container || !children.length) return;
-		const ul = E('ul', { class: 'tabs' });
-		children.forEach((child) => {
-			const active = L.env.dispatchpath[3 + level] === child.name;
-			ul.appendChild(E('li', { class: active ? 'active' : '' }, [E('a', { href: L.url(url, child.name) }, [_(child.title)])]));
-			if (active) activeNode = child;
-		});
+
+		let current = null;
+		const ul = E('ul', { 'class': 'tabs' }, children.map((child) => {
+			const active = L.env.dispatchpath[level] === child.name;
+			if (active) current = child;
+			const a = E('a', { 'href': L.url(url, child.name) }, [ _(child.title) ]);
+			if (active) a.setAttribute('aria-current', 'page');
+			return E('li', { 'class': active ? 'active' : '' }, [ a ]);
+		}));
 		container.appendChild(ul);
 		container.style.display = '';
-		if (activeNode) this.renderTabMenu(activeNode, `${url}/${activeNode.name}`, level + 1);
+		/* on a phone the strip scrolls: start with the current tab in view */
+		const here = ul.querySelector('.active');
+		if (here && ul.scrollWidth > ul.clientWidth) ul.scrollLeft = here.offsetLeft - ul.offsetLeft - 40;
+		if (current) this.renderTabMenu(current, url + '/' + current.name, level + 1);
 	}
 });

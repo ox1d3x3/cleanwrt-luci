@@ -9,7 +9,8 @@
 # checkbox, select, text field and dropdown with a real mouse in Chromium.
 # Fails when something works with Bootstrap but not with CleanX, or when
 # CleanX shows something LuCI hides (inactive options, tab panes, ...).
-# Then runs the Network Map checks (netmap.test.js) and the page health scan
+# Then runs the Network Map checks (netmap.test.js), the shell checks
+# (shell.test.js) and the page health scan
 # (health.js).
 #
 # Needs Node.js with Playwright + Chromium, and Python 3. Run setup.sh first.
@@ -53,6 +54,11 @@ python3 "$HERE/compare.py" "$OUT/bootstrap.json" "$OUT/cleanx.json" | tee "$OUT/
 if [ -z "$FILTER" ] || echo "admin/cleanx-netmap" | grep -Eq "$FILTER"; then
 	echo "== Network Map checks"
 	node "$HERE/netmap.test.js" "http://localhost:$PORT" "$OUT/netmap" | tee "$OUT/netmap.txt"
+fi
+
+if [ -z "$FILTER" ]; then
+	echo "== Shell checks"
+	node "$HERE/shell.test.js" "http://localhost:$PORT" | tee "$OUT/shell.txt"
 fi
 
 # Every page once more, at rest: JavaScript errors, sideways scrolling,

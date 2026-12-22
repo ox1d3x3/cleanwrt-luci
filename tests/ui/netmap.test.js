@@ -192,8 +192,6 @@ const groups = (page) => page.$$eval('.cx-nm-net', (els) => els.map((e) => ({ id
 		check('other theme: its Overview and Network Map are not in CleanX\'s menu', nav.filter((t) => t === 'Overview' || t === 'Network Map').length === 1 && nav.includes('Network Map'), JSON.stringify(nav));
 		const all = await menuText('#topmenu a');
 		check('other theme: nothing named after it anywhere in CleanX\'s menu', !all.some((t) => /uniwrt/i.test(t)) && all.includes('CleanX Theme'), JSON.stringify(all.filter((t) => /theme/i.test(t))));
-		const mob = await page.$$eval('#cleanx-mobile-list a', (as) => as.map((a) => (a.getAttribute('href') || '') + ' ' + a.textContent)).catch(() => []);
-		check('other theme: mobile menu leaves it out too', !mob.some((h) => /uniwrt/i.test(h)), JSON.stringify(mob.filter((h) => /uniwrt/i.test(h))));
 		for (const [from, to] of [['admin', 'admin/status/overview'], ['admin/uniwrt-overview', 'admin/status/overview'], ['admin/uniwrt-netmap', 'admin/cleanx-netmap'], ['admin/system/uniwrt', 'admin/system/cleanx']]) {
 			await page.goto(`${BASE}/cgi-bin/luci/${from}`, { waitUntil: 'load' });
 			await page.waitForURL(new RegExp(to.replace(/\//g, '\\/') + '$'), { timeout: 5000 }).catch(() => {});

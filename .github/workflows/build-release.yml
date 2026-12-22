@@ -16,7 +16,6 @@ on:
     paths-ignore:
       - '**.md'
       - 'docs/**'
-      - 'preview/**'
       - 'LICENSE'
   pull_request:
   workflow_dispatch:
@@ -248,7 +247,6 @@ jobs:
             --exclude 'package-artifacts' \
             --exclude 'build-logs' \
             --exclude 'docs' \
-            --exclude 'preview' \
             --exclude '*.zip' \
             --exclude '*.tar.xz' \
             --exclude '*.tar.zst' \

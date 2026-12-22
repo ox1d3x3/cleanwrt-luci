@@ -34,7 +34,7 @@ return view.extend({
 		o.default = 'auto';
 
 		o = s.option(form.ListValue, 'animations', _('Animations'),
-			_('Balanced: hover effects, and icon animations that play briefly after a page loads. Full: icons and the background keep moving (best with a fast graphics chip). Off: no motion at all.'));
+			_('Balanced: short transitions that follow what you do. Full: the background also drifts slowly (best with a fast graphics chip). Off: no motion.'));
 		o.value('balanced', _('Balanced'));
 		o.value('full', _('Full'));
 		o.value('off', _('Off'));
@@ -45,7 +45,7 @@ return view.extend({
 		s.anonymous = true;
 
 		o = s.option(form.Flag, 'dashboard', _('Live dashboard'),
-			_('Download and upload speed, CPU, RAM and uptime at the top of Status → Overview.'));
+			_('Traffic, CPU, memory and uptime at the top of Status → Overview.'));
 		o.default = '1';
 		o.rmempty = false;
 
