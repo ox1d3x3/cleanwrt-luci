@@ -574,8 +574,12 @@ var[data-tooltip], var.cbi-tooltip-container { border-bottom: 1px dotted; cursor
 .table[width="100%"], .th[width="100%"], .td[width="100%"] { width: 100%; }
 .cbi-section > .table + .cbi-section-create, .cbi-section-node + .cbi-section-create { margin-top: 16px; }
 .table + :is(h3, h4, .cbi-section-descr), .table + div > h3:first-child { margin-top: 24px; }
-/* tools laid out in a bare table (Diagnostics) */
-.cbi-map > .table { margin-bottom: 14px; }
+:is(#view, #view > div, .cbi-map) > h3:has(+ .table) { margin: 4px 0 12px; }
+/* tables placed straight on the page (Diagnostics; more pages in 24.10) */
+:is(#view, #view > div:not(.cbi-section):not(.cbi-section-node), .cbi-map) > .table {
+	margin-bottom: 20px; padding: 14px 18px; border: 1px solid var(--cleanx-border); border-collapse: separate; border-radius: var(--cleanx-radius-lg);
+	background: var(--cleanx-surface); box-shadow: var(--cleanx-shadow-soft);
+}
 .cbi-map > .table .td { vertical-align: top; }
 .diag-action { display: inline-block; margin-top: 4px; }
 table table .td, .cbi-value-field table td { border: 0; }

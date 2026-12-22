@@ -78,10 +78,10 @@ function check(name, ok, detail = '') {
 		check('no page errors (desktop)', page.errors.length === 0, page.errors.join(' | '));
 
 		// tables: normal when they fit, stacked when they do not, and back
-		await page.go('admin/network/dhcp');
+		await page.go('admin/network/firewall/zones');
 		const stacked = () => page.$eval('#view .cbi-section-table', (t) => ({ stack: t.classList.contains('cx-stack'), over: Math.round(t.getBoundingClientRect().right - t.parentElement.getBoundingClientRect().right) }));
 		const wide = await stacked();
-		await page.setViewportSize({ width: 760, height: 900 }); await page.waitForTimeout(300);
+		await page.setViewportSize({ width: 720, height: 900 }); await page.waitForTimeout(300);
 		const slim = await stacked();
 		await page.setViewportSize({ width: 1440, height: 900 }); await page.waitForTimeout(300);
 		const again = await stacked();
